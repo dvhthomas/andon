@@ -199,16 +199,19 @@ func TestAPersonCommitToTheSettingsThatSkippedTheHookIsFound(t *testing.T) {
 	cfg := config.Defaults()
 	person := map[string][]string{"Role": {"person"}}
 	confirmed := map[string][]string{"Role": {"person"}, ConfirmedTrailer: {"at a terminal"}}
-	before := Commit{Hash: "aaaaaaaa", Subject: "before the hook asked", Trailers: person, Files: []string{"andon.yaml"}}
 	asked := Commit{Hash: "bbbbbbbb", Subject: "confirmed", Trailers: confirmed, Files: []string{"andon.yaml"}}
 	code := Commit{Hash: "cccccccc", Subject: "code only", Trailers: person, Files: []string{"main.go"}}
 	skipped := Commit{Hash: "dddddddd", Subject: "skipped", Trailers: person, Files: []string{"main.go", "andon/roles/tester.md"}}
 
-	if p := Audit(cfg, []Commit{before, code}); len(p) != 0 {
-		t.Fatalf("before any commit was confirmed, there is nothing to hold history to: %v", p)
+	if p := Audit(cfg, []Commit{asked, code}); len(p) != 0 {
+		t.Fatalf("a confirmed settings commit and a person's code commit are fine: %v", p)
 	}
-	p := Audit(cfg, []Commit{before, asked, code, skipped})
-	if len(p) != 1 || p[0].Path != "ddddddd" || !strings.Contains(p[0].Msg, "andon/roles/tester.md") || strings.Contains(p[0].Msg, "main.go") {
-		t.Fatalf("want one finding, for the skipped commit's settings file: %v", p)
+	// An amend with nothing new staged is never asked, so the very first
+	// settings commit can lose its mark too; no earlier commit excuses it.
+	for _, commits := range [][]Commit{{skipped}, {asked, code, skipped}} {
+		p := Audit(cfg, commits)
+		if len(p) != 1 || p[0].Path != "ddddddd" || !strings.Contains(p[0].Msg, "andon/roles/tester.md") || strings.Contains(p[0].Msg, "main.go") || !strings.Contains(p[0].Msg, "amend") {
+			t.Fatalf("want one finding, for the unconfirmed commit's settings file, naming amend as a cause: %v", p)
+		}
 	}
 }

@@ -336,8 +336,9 @@ explicit ANDON_ACT_FOR_PERSON reason, which is recorded on the event.
 A commit marked `Role: person` that changes andon.yaml, andon.json,
 andon/** or .githooks/** needs the person to type yes at a terminal; no
 variable gets an agent past it. The hook marks the commit
-`Person-Confirmed:`, and the audit reports any later person commit to those
-files without the mark (one that skipped the hook).
+`Person-Confirmed:`, and the audit reports every person commit to those files
+since adoption without the mark: one that skipped the hook, or was amended
+with nothing new staged (git does not tell the hook it is an amend).
 
 ### I-GATE-01 Gate evidence proves exactly one tree
 The gate refuses an uncommitted working tree. Evidence for an older tree, or a

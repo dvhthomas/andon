@@ -143,19 +143,14 @@ func Audit(cfg config.Config, commits []Commit) []check.Problem {
 }
 
 // unconfirmed finds person commits that changed guarded files without the
-// confirmation the commit hook adds: made with the hook skipped (git commit
-// --no-verify), so possibly by an agent. The rule applies from the first
-// confirmed commit on, the first sign that the repo's hook asks; history
-// before that has no way to show a confirmation.
+// confirmation the commit hook adds. Such a commit skipped the hook (git
+// commit --no-verify), so an agent may have made it, or it was amended with
+// nothing new staged, which the hook cannot tell from an empty commit and so
+// never asks about. Every commit since adoption is held to this.
 func unconfirmed(commits []Commit) []check.Problem {
 	var out []check.Problem
-	asking := false
 	for _, c := range commits {
-		if len(c.Trailers[ConfirmedTrailer]) > 0 {
-			asking = true
-			continue
-		}
-		if !asking || first(c.Trailers["Role"]) != "person" {
+		if len(c.Trailers[ConfirmedTrailer]) > 0 || first(c.Trailers["Role"]) != "person" {
 			continue
 		}
 		var files []string
@@ -165,7 +160,7 @@ func unconfirmed(commits []Commit) []check.Problem {
 			}
 		}
 		if len(files) > 0 {
-			out = append(out, check.Problem{Rule: "person", Path: c.Hash[:7], Msg: fmt.Sprintf("commit %q changes %s as person with no confirmation at a terminal: it skipped the commit hook, so an agent may have made it. The person reads the change and reverts it if it is not theirs", c.Subject, strings.Join(files, ", "))})
+			out = append(out, check.Problem{Rule: "person", Path: c.Hash[:7], Msg: fmt.Sprintf("commit %q changes %s as person with no confirmation at a terminal: it skipped the commit hook, so an agent may have made it, or it was amended (an amend with nothing new staged is not asked). If the change is not the person's, revert it. If it is, the person makes the commit again so the hook asks: git reset --soft %s^ (for a repo's first commit, git update-ref -d HEAD), then git commit", c.Subject, strings.Join(files, ", "), c.Hash[:7])})
 		}
 	}
 	return out

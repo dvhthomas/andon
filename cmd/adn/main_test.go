@@ -153,7 +153,8 @@ func TestLeavingBuildingNeedsTestsThatFailWithoutTheCode(t *testing.T) {
 }
 
 // commitAs commits files with a message carrying the given Role trailer
-// ("" for none), bypassing the hooks the way `--no-verify` would.
+// ("" for none), bypassing the hooks the way `--no-verify` would. A person
+// commit carries the mark the hook adds when the person types yes.
 func commitAs(t *testing.T, role string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
@@ -168,6 +169,9 @@ func commitAs(t *testing.T, role string, files map[string]string) {
 	msg := "change"
 	if role != "" {
 		msg += "\n\nRole: " + role
+	}
+	if role == "person" {
+		msg += "\n" + branch.ConfirmedTrailer + ": at a terminal"
 	}
 	if _, err := gitOut(".", "commit", "-q", "--no-verify", "-m", msg); err != nil {
 		t.Fatal(err)

@@ -298,8 +298,11 @@ from trying:
   `Role: person`, and the commit hook then asks for `yes` at a terminal.
   An agent's shell has no terminal, so the commit is refused; the person
   makes it in their own terminal. The confirmed commit gets a
-  `Person-Confirmed:` line, and `adn audit` reports any later person
-  commit to these files without one, since it must have skipped the hook.
+  `Person-Confirmed:` line, and `adn audit` (also run before every push)
+  reports any person commit to these files without one: it skipped the
+  hook, or was amended. Git does not tell the hook about an amend with
+  nothing new staged, so it cannot ask; to change a settings commit, undo
+  it with `git reset --soft HEAD^` and commit again.
 - **Before the edit, where the harness allows it.** Most agent harnesses can
   run a command before each tool call and block the call when the command
   exits with status 2. Point that hook at `adn guard --json`: it reads

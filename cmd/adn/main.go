@@ -204,7 +204,8 @@ Next:
   2. Commit everything init wrote, yourself, in your own terminal: the commit
      message's last paragraph needs the line  Role: person  and the hook asks
      you to type yes, because these are andon's settings. An agent
-     cannot make this commit.
+     cannot make this commit. Commit only what init wrote: a commit that
+     also changes code needs a Compound: line too (adn guide explains it).
   3. Run adn check, then adn gate. adn guide explains the rest.`)
 	return nil
 }
