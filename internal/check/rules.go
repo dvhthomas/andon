@@ -184,6 +184,7 @@ func topLevel(files []string) map[string]bool {
 // the receipt. A note whose `applies_to` matches nothing has gone stale.
 func Notes(fsys fs.FS, cfg config.Config, files []string) []Problem {
 	var out []Problem
+	var declared map[string]bool // test names, searched for once, when first needed
 	for _, f := range matching(files, []string{cfg.Knowledge + "/*.md"}) {
 		if path.Base(f) == "README.md" {
 			continue
@@ -203,7 +204,10 @@ func Notes(fsys fs.FS, cfg config.Config, files []string) []Problem {
 			continue
 		}
 		for _, name := range testName.FindAllString(strings.Join(fm["verified_by"], " "), -1) {
-			if !declaresTest(fsys, cfg, files, name) {
+			if declared == nil {
+				declared = testsDeclared(fsys, cfg, files)
+			}
+			if !declared[name] {
 				out = append(out, Problem{"notes", f, fmt.Sprintf("verified_by names %s, which no test file declares", name)})
 			}
 		}
@@ -269,16 +273,17 @@ func Decisions(fsys fs.FS, cfg config.Config, files []string) []Problem {
 	return out
 }
 
-// declaresTest reports whether a code file declares a test function name.
-// Only Go-style names are recognised; other receipts are not checked.
-func declaresTest(fsys fs.FS, cfg config.Config, files []string, name string) bool {
-	decl := regexp.MustCompile(`\bfunc\s+` + name + `\(`)
-	for _, f := range files {
-		if cfg.KindOf(f) == config.Code && decl.MatchString(read(fsys, f)) {
-			return true
+// testsDeclared is the set of Go test function names declared in code
+// files, found in one search. Only Go-style names are recognised; other
+// receipts are not checked.
+func testsDeclared(fsys fs.FS, cfg config.Config, files []string) map[string]bool {
+	out := map[string]bool{}
+	for _, names := range grepCode(fsys, cfg, files, testDeclPattern) {
+		for _, n := range names {
+			out[n] = true
 		}
 	}
-	return false
+	return out
 }
 
 func first(v []string) string {
@@ -322,10 +327,7 @@ func unquote(s string) string { return strings.Trim(s, `"'`) }
 
 var (
 	specHeading = regexp.MustCompile(`(?m)^#{2,4}\s+([BI]-[A-Z0-9]+-\d{2})\b`)
-	// A citation is a comment line, so a string literal in a test fixture
-	// that happens to contain "spec: B-X-01" is not one.
-	citation = regexp.MustCompile(`(?m)^\s*(?://|#|--|\*|/\*)\s*spec:\s*([BI]-[A-Z0-9]+-\d{2})`)
-	testName = regexp.MustCompile(`\bTest[A-Z][A-Za-z0-9_]*`)
+	testName    = regexp.MustCompile(`\bTest[A-Z][A-Za-z0-9_]*`)
 	// The lesson is a paragraph of its own, not a phrase in passing.
 	lessonPara = regexp.MustCompile(`(?m)^\*\*The lesson\.\*\*\s+\S`)
 	adrName    = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$`)
@@ -358,15 +360,13 @@ func TraceSpec(fsys fs.FS, cfg config.Config, files []string) (Trace, bool) {
 		tr.IDs = append(tr.IDs, m[1])
 		ids[m[1]] = true
 	}
-	for _, f := range files {
-		if cfg.KindOf(f) != config.Code {
-			continue
-		}
-		for _, m := range citation.FindAllStringSubmatch(read(fsys, f), -1) {
-			if ids[m[1]] {
-				tr.CitedBy[m[1]] = append(tr.CitedBy[m[1]], f)
+	cites := grepCode(fsys, cfg, files, citationPattern)
+	for _, f := range slices.Sorted(maps.Keys(cites)) { // sorted: the same report every run
+		for _, id := range cites[f] {
+			if ids[id] {
+				tr.CitedBy[id] = append(tr.CitedBy[id], f)
 			} else {
-				tr.Unknown[m[1]] = append(tr.Unknown[m[1]], f)
+				tr.Unknown[id] = append(tr.Unknown[id], f)
 			}
 		}
 	}

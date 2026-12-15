@@ -133,6 +133,10 @@ git commit -m "Adopt andon" -m "Role: person"
 adn check                         # prints: check: ok
 ```
 
+andon works only in a git repo, run from its top folder: its evidence is
+commits and the trees a gate passed on. Outside a repo, every command but
+`adn guide` and `adn version` says to run `git init` first.
+
 `adn init` reads the repo and proposes each setting with where it came
 from: the name is the folder's, the gate is `go vet ./...` and `go test ./...`
 because of go.mod, and so on. Type yes to write them. To change one, give its

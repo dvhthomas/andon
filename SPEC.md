@@ -216,6 +216,13 @@ It writes them only after a yes or `--yes`; with no terminal and no
 `--yes`, it writes nothing. A flag replaces that one setting. Where the repo
 shows no gate, init stops and asks for `--gate`.
 
+### B-INIT-06 andon runs at the top of a git repo
+Every command but `guide`, `version` and `guard` runs only in the top folder of
+a git repo: andon's evidence is git's (commits, their messages, the tree a
+gate passed on), and its settings are for the whole repo. Outside a repo it
+says to run `git init` first; in a subfolder it names the top folder. It
+writes nothing in either case.
+
 ### B-CTX-01 Context is the root plus what matches
 `adn context <paths>` lists the root `AGENTS.md`, nested `AGENTS.md` files
 above the paths, and notes whose `applies_to` matches them. Nothing else.
@@ -373,6 +380,11 @@ variable gets an agent past it. The hook marks the commit
 `Person-Confirmed:`, and the audit reports every person commit to those files
 since adoption without the mark: one that skipped the hook, or was amended
 with nothing new staged (git does not tell the hook it is an amend).
+
+### I-FAST-01 A command's cost does not grow with the repo
+Each command starts the same number of git processes however many files and
+commits the repo has: git lists and searches the tree in one call, and reads
+a branch's commits in one call, rather than andon opening files or commits one by one.
 
 ### I-GATE-01 Gate evidence proves exactly one tree
 The gate refuses an uncommitted working tree. Evidence for an older tree, or a

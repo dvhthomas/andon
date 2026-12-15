@@ -430,3 +430,41 @@ func TestABranchMayNameTheSpecItemItsLessonBecame(t *testing.T) {
 		})
 	}
 }
+
+// spec: B-INIT-06
+func TestAndonRunsOnlyAtTheTopOfAGitRepo(t *testing.T) {
+	plain := t.TempDir()
+	chdir(t, plain)
+	err := run([]string{"init", "--yes", "--gate", "true"})
+	if err == nil || !strings.Contains(err.Error(), "git init") {
+		t.Errorf("init outside a git repo: want a refusal saying to run git init, got %v", err)
+	}
+	if _, statErr := os.Stat("andon.yaml"); statErr == nil {
+		t.Error("init outside a git repo wrote andon.yaml")
+	}
+	if err := run([]string{"check"}); err == nil || !strings.Contains(err.Error(), "git init") {
+		t.Errorf("check outside a git repo: want a refusal saying to run git init, got %v", err)
+	}
+
+	top := t.TempDir()
+	mustGit(t, top, "init", "-q", "-b", "main")
+	sub := filepath.Join(top, "web")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	chdir(t, sub)
+	for _, cmd := range [][]string{{"init", "--yes", "--gate", "true"}, {"check"}} {
+		err := run(cmd)
+		if err == nil || !strings.Contains(err.Error(), "top folder") || !strings.Contains(err.Error(), filepath.Base(top)) {
+			t.Errorf("%s in a subfolder: want a refusal naming the repo's top folder, got %v", cmd[0], err)
+		}
+	}
+	if _, statErr := os.Stat("andon.yaml"); statErr == nil {
+		t.Error("init in a subfolder wrote andon.yaml there")
+	}
+	for _, cmd := range []string{"version", "guide"} {
+		if err := run([]string{cmd}); err != nil {
+			t.Errorf("%s should work anywhere, got %v", cmd, err)
+		}
+	}
+}

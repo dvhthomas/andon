@@ -48,9 +48,15 @@ func RunWith(fsys fs.FS, cfg config.Config, ignored Ignored) []Problem {
 	return out
 }
 
-// listFiles returns every file path, slash-separated, skipping VCS and
-// dependency folders.
+// listFiles returns every file path, slash-separated: a Lister's own list,
+// or else a walk skipping VCS and dependency folders.
 func listFiles(fsys fs.FS) []string {
+	if l, ok := fsys.(Lister); ok {
+		if files, err := l.Files(); err == nil {
+			sort.Strings(files)
+			return files
+		}
+	}
 	var files []string
 	_ = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/dvhthomas/andon"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -18,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dvhthomas/andon/internal/branch"
@@ -68,7 +70,39 @@ func run(args []string) error {
 			return err
 		}
 	}
+	if !runsAnywhere[c.Name] {
+		if err := atRepoTop("."); err != nil {
+			return err
+		}
+	}
 	return c.Run(rest)
+}
+
+// runsAnywhere are the commands that need no repo: they print what andon
+// is, or (guard) find the repo from the agent's own folder.
+var runsAnywhere = map[string]bool{"guide": true, "version": true, "guard": true}
+
+// atRepoTop refuses a folder that is not the top of a git repo. andon's
+// evidence is git's: commits, their messages, the tree a gate passed on. Its
+// settings live at the top, so a command run from a subfolder would not find
+// them and init would adopt the subfolder. It looks for .git on disk instead
+// of asking git, so every command stays a few milliseconds.
+func atRepoTop(dir string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	for d := abs; ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil { // a folder, or a file in a worktree
+			if d == abs {
+				return nil
+			}
+			return fmt.Errorf("run adn from the repo's top folder, %s (this is %s); andon's settings and checks are for the whole repo", d, abs)
+		}
+		if filepath.Dir(d) == d {
+			return fmt.Errorf("%s is not in a git repo; andon checks work by its commits, so run `git init` first (and commit what is here), then `adn init`", abs)
+		}
+	}
 }
 
 func cmdRoles([]string) error {
@@ -381,8 +415,8 @@ func cmdSpec() error {
 	if err != nil {
 		return err
 	}
-	fsys := os.DirFS(".")
-	files := branchFilesOnDisk()
+	fsys := workTree()
+	files, _ := branch.GitFiles(".")
 	tr, ok := check.TraceSpec(fsys, cfg, files)
 	if !ok {
 		return fmt.Errorf("no %s", cfg.Spec)
@@ -398,13 +432,24 @@ func cmdSpec() error {
 	return nil
 }
 
-func branchFilesOnDisk() []string {
-	out, err := gitOut(".", "ls-files", "--cached", "--others", "--exclude-standard")
-	if err != nil {
-		return nil
-	}
-	return strings.Fields(out)
+// gitTree is the working folder as check reads it: the files git tracks or
+// would track, listed and searched by git in one call each, so a check costs
+// the same few processes however large the repo is.
+type gitTree struct {
+	fs.FS
+	files func() ([]string, error) // listed once, on first use
 }
+
+func workTree() *gitTree {
+	return &gitTree{FS: os.DirFS("."), files: sync.OnceValues(func() ([]string, error) { return branch.GitFiles(".") })}
+}
+
+func (t *gitTree) Files() ([]string, error) {
+	files, err := t.files()
+	return slices.Clone(files), err
+}
+
+func (*gitTree) Grep(ere string) (map[string][]string, error) { return branch.GitGrep(".", "", ere) }
 
 func dedupe(s []string) []string {
 	seen := map[string]bool{}
@@ -439,16 +484,13 @@ func readBranch(baseFlag string) (branchState, []check.Problem, error) {
 	if err != nil {
 		return branchState{}, nil, err
 	}
-	head, err := branch.HeadFiles(".")
-	if err != nil {
-		return branchState{}, nil, err
-	}
 	headFS, err := branch.OpenRev(".", "HEAD")
 	if err != nil {
 		return branchState{}, nil, err
 	}
-	headTrace, _ := check.TraceSpec(headFS, cfg, nil)
-	headUncited := check.Uncited(headFS, cfg)
+	head, _ := headFS.Files()
+	headTrace, _ := check.TraceSpec(headFS, cfg, head)
+	headUncited := headTrace.Uncited
 	problems := branch.Check(cfg, commits, head, branch.SpecAtHead{IDs: headTrace.IDs, Uncited: headUncited})
 
 	var baseUncited []string
@@ -1393,7 +1435,7 @@ func proof(is tracker.Issue, file, reason, spec string) (tracker.Proof, error) {
 		if cfg.Name != is.Repo {
 			return tracker.Proof{}, fmt.Errorf("#%d is for %s; this is %s", is.ID, is.Repo, cfg.Name)
 		}
-		tr, _ := check.TraceSpec(os.DirFS("."), cfg, nil)
+		tr, _ := check.TraceSpec(workTree(), cfg, nil)
 		if slices.Contains(tr.IDs, spec) {
 			b, _ := os.ReadFile(cfg.Spec)
 			return tracker.Proof{Kind: tracker.SpecEv, Ref: spec, Hash: gate.Hash(b)}, nil
@@ -1584,7 +1626,7 @@ func printIssue(is tracker.Issue, full bool) {
 // repoCheck runs the doc checks on the current folder, asking git which
 // paths the repo ignores.
 func repoCheck(cfg config.Config) []check.Problem {
-	return check.RunWith(os.DirFS("."), cfg, gitIgnored)
+	return check.RunWith(workTree(), cfg, gitIgnored)
 }
 
 // gitIgnored returns the paths, of those given, that the repo's .gitignore

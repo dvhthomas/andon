@@ -2,10 +2,12 @@ package branch
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os/exec"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,26 +20,29 @@ func Read(dir, base string) ([]Commit, error) {
 	if base != "" {
 		rng = base + "..HEAD"
 	}
-	out, err := git(dir, "log", "--reverse", "--format=%H%x1f%s%x1f%(trailers:unfold,only)%x1e", rng)
+	// One git log for every commit's message and files: the cost does not
+	// grow by a process per commit. Renames are listed as a delete and an
+	// add, as git diff-tree lists them.
+	out, err := git(dir, "-c", "core.quotePath=false", "log", "--reverse", "--name-only", "--no-renames",
+		"--format=%x1e%H%x1f%s%x1f%(trailers:unfold,only)%x1f", rng)
 	if err != nil {
 		return nil, err
 	}
 	var commits []Commit
 	for rec := range strings.SplitSeq(out, "\x1e") {
-		rec = strings.TrimSpace(rec)
-		if rec == "" {
+		if strings.TrimSpace(rec) == "" {
 			continue
 		}
-		parts := strings.SplitN(rec, "\x1f", 3)
-		if len(parts) < 3 {
+		parts := strings.SplitN(rec, "\x1f", 4)
+		if len(parts) < 4 {
 			return nil, fmt.Errorf("unexpected git log record %q", rec)
 		}
 		c := Commit{Hash: parts[0], Subject: parts[1], Trailers: parseTrailers(parts[2])}
-		files, err := git(dir, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", c.Hash)
-		if err != nil {
-			return nil, err
+		for f := range strings.SplitSeq(parts[3], "\n") {
+			if f != "" {
+				c.Files = append(c.Files, f)
+			}
 		}
-		c.Files = strings.Fields(files)
 		commits = append(commits, c)
 	}
 	return commits, nil
@@ -73,15 +78,6 @@ func Added(dir, base string) (map[string]map[string]string, error) {
 		all[hash] = files
 	}
 	return all, nil
-}
-
-// HeadFiles lists the files tracked at HEAD.
-func HeadFiles(dir string) ([]string, error) {
-	out, err := git(dir, "ls-tree", "-r", "--name-only", "HEAD")
-	if err != nil {
-		return nil, err
-	}
-	return strings.Fields(out), nil
 }
 
 func parseTrailers(s string) map[string][]string {
@@ -245,4 +241,79 @@ func Rebase(dir, onto string) error {
 		return fmt.Errorf("rebasing onto %s conflicts in %s; that needs a developer (return the issue to building)", onto, strings.Join(strings.Fields(files), ", "))
 	}
 	return nil
+}
+
+// Grep searches the files at the revision in one git grep, for check: the
+// matching lines of each file, keyed by path. Binary files are skipped.
+func (r *Rev) Grep(ere string) (map[string][]string, error) {
+	return GitGrep(r.Dir, r.Rev, ere)
+}
+
+// Files lists the files at the revision, for check.
+func (r *Rev) Files() ([]string, error) {
+	out := make([]string, 0, len(r.files))
+	for f := range r.files {
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// GitGrep searches dir's files at rev, or with rev "" the working tree's
+// tracked files and the untracked ones git does not ignore, in one git
+// grep. It returns the matching lines of each file, keyed by path.
+func GitGrep(dir, rev, ere string) (map[string][]string, error) {
+	args := []string{"grep", "-I", "-z", "--no-color", "-E", "-e", ere}
+	if rev == "" {
+		args = append(args, "--untracked")
+	} else {
+		args = append(args, rev)
+	}
+	cmd := exec.Command("git", append(args, "--")...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return map[string][]string{}, nil // no match
+	}
+	if err != nil {
+		return nil, fmt.Errorf("git grep: %w", err)
+	}
+	found := map[string][]string{}
+	for line := range strings.Lines(string(out)) {
+		name, text, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "\x00")
+		if !ok {
+			continue
+		}
+		if rev != "" {
+			name = strings.TrimPrefix(name, rev+":")
+		}
+		found[name] = append(found[name], text)
+	}
+	return found, nil
+}
+
+// GitFiles lists the working tree's tracked files and the untracked ones
+// git does not ignore: the repo, without its build output or dependencies.
+func GitFiles(dir string) ([]string, error) {
+	listed, err := git(dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	deleted, err := git(dir, "ls-files", "-z", "--deleted") // tracked, but gone from the folder
+	if err != nil {
+		return nil, err
+	}
+	gone := map[string]bool{}
+	for f := range strings.SplitSeq(deleted, "\x00") {
+		gone[f] = true
+	}
+	var files []string
+	for f := range strings.SplitSeq(listed, "\x00") {
+		if f != "" && !gone[f] {
+			files = append(files, f)
+		}
+	}
+	sort.Strings(files)
+	return slices.Compact(files), nil
 }

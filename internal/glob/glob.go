@@ -5,7 +5,12 @@ package glob
 import (
 	"regexp"
 	"strings"
+	"sync"
 )
+
+// compiled holds each pattern's regexp, built once: a check matches every
+// file in the repo against the same few patterns.
+var compiled sync.Map // pattern -> *regexp.Regexp
 
 // Match reports whether path matches pattern.
 func Match(pattern, path string) bool {
@@ -23,6 +28,14 @@ func Any(patterns []string, path string) bool {
 }
 
 func compile(pattern string) *regexp.Regexp {
+	if re, ok := compiled.Load(pattern); ok {
+		return re.(*regexp.Regexp)
+	}
+	re, _ := compiled.LoadOrStore(pattern, build(pattern))
+	return re.(*regexp.Regexp)
+}
+
+func build(pattern string) *regexp.Regexp {
 	var b strings.Builder
 	b.WriteString("^")
 	for i := 0; i < len(pattern); i++ {
