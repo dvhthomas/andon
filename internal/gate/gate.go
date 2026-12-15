@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/dvhthomas/andon/internal/trace"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,7 +62,7 @@ func Run(dir string, cmds []string) (Result, error) {
 		cmd := exec.Command("sh", "-c", c)
 		cmd.Dir = abs
 		cmd.Stdout, cmd.Stderr = &out, &out
-		runErr := cmd.Run()
+		runErr := trace.Run(cmd)
 		fmt.Fprintf(&out, "(%.1fs)\n", time.Since(start).Seconds())
 		if runErr != nil && failed == nil {
 			failed = fmt.Errorf("gate failed at %q: %w", c, runErr)
@@ -160,9 +161,9 @@ func short(s string) string {
 func git(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
+	out, err := trace.CombinedOutput(cmd)
 	if err != nil {
-		return "", fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), dir, err, out)
+		return "", trace.Failed(cmd.Args, err, out)
 	}
 	return string(out), nil
 }

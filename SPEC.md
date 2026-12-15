@@ -319,6 +319,20 @@ fails a test. A wrong flag, a stray argument, a malformed issue number, or a
 flag that takes one value given twice is an error that says what was
 expected, not a silent default.
 
+
+### B-CLI-02 A wrong call says how to fix it and changes nothing
+Before a command runs, adn checks the call against the command table: an
+unknown command or flag anywhere on the line, a flag that belongs to another
+command, a missing or stray argument. It names the nearest command or flag,
+or the commands a flag belongs to, ends with a `hint:` line saying what to
+do, and exits 64 having run nothing. Findings from a check exit 1 with a
+count per rule. No raw process output reaches the message; --verbose shows it.
+
+### B-CLI-03 --verbose shows what ran, and nothing else changes
+`-v`, `--verbose` (anywhere on the line) or ANDON_VERBOSE=1 print to stderr
+where the settings came from, each process started with its folder, time and
+outcome, and how long the command took. What the command prints on stdout,
+and its exit status, are the same with or without it.
 ### B-AUDIT-01 Each issue's history replays through the graph
 `adn audit` replays every issue from its start state: each event leaves
 the state the last one entered, is a legal edge for its actor with the

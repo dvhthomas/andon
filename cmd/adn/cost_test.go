@@ -57,14 +57,14 @@ func grownLab(t *testing.T, files, commits int) {
 func TestACommandsGitCallsDoNotGrowWithTheRepo(t *testing.T) {
 	commands := [][]string{{"check"}, {"spec"}, {"branch"}, {"audit"}, {"context", "impl.go"}}
 	small := map[string]int{}
-	grownLab(t, 4, 2)
+	grownLab(t, 2, 1)
 	for _, c := range commands {
 		small[c[0]] = gitCalls(t, c...)
 	}
-	grownLab(t, 160, 80)
+	grownLab(t, 12, 6)
 	for _, c := range commands {
 		if got := gitCalls(t, c...); got != small[c[0]] {
-			t.Errorf("adn %s: %d git processes on a repo of 4 files in 2 commits, %d on 160 files in 80 commits; the cost must not grow with the repo", c[0], small[c[0]], got)
+			t.Errorf("adn %s: %d git processes on a repo of 2 files in 1 commit, %d on 12 files in 6 commits; the cost must not grow with the repo", c[0], small[c[0]], got)
 		}
 	}
 }

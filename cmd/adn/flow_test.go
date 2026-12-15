@@ -435,15 +435,14 @@ func TestABranchMayNameTheSpecItemItsLessonBecame(t *testing.T) {
 func TestAndonRunsOnlyAtTheTopOfAGitRepo(t *testing.T) {
 	plain := t.TempDir()
 	chdir(t, plain)
-	err := run([]string{"init", "--yes", "--gate", "true"})
-	if err == nil || !strings.Contains(err.Error(), "git init") {
-		t.Errorf("init outside a git repo: want a refusal saying to run git init, got %v", err)
+	if got, code := say(t, "init", "--yes", "--gate", "true"); code != exitUsage || !strings.Contains(got, "git init") {
+		t.Errorf("init outside a git repo: want a refusal saying to run git init, got (exit %d):\n%s", code, got)
 	}
 	if _, statErr := os.Stat("andon.yaml"); statErr == nil {
 		t.Error("init outside a git repo wrote andon.yaml")
 	}
-	if err := run([]string{"check"}); err == nil || !strings.Contains(err.Error(), "git init") {
-		t.Errorf("check outside a git repo: want a refusal saying to run git init, got %v", err)
+	if got, code := say(t, "check"); code != exitUsage || !strings.Contains(got, "git init") {
+		t.Errorf("check outside a git repo: want a refusal saying to run git init, got (exit %d):\n%s", code, got)
 	}
 
 	top := t.TempDir()

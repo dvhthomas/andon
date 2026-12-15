@@ -754,7 +754,7 @@ func TestTheVersionNamesWhatIsRunning(t *testing.T) {
 			t.Errorf("versionString(%q, %q) = %q, want %q", c.version, c.commit, got, c.want)
 		}
 	}
-	for _, flag := range []string{"--version", "-v", "version"} {
+	for _, flag := range []string{"--version", "version"} {
 		if out := captureStdout(t, func() error { return run([]string{flag}) }); !strings.HasPrefix(out, "adn ") {
 			t.Errorf("%s printed %q", flag, out)
 		}

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/dvhthomas/andon/internal/trace"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,7 +70,7 @@ func Run(dir, base string, testFiles []string, cmds []string) (Result, error) {
 		cmd := exec.Command("sh", "-c", c)
 		cmd.Dir = tmp
 		cmd.Stdout, cmd.Stderr = &out, &out
-		if cmd.Run() != nil {
+		if trace.Run(cmd) != nil {
 			r.Failed = true
 		}
 	}
@@ -114,7 +115,7 @@ func overlay(dir, tmp, f string) error {
 	dst := filepath.Join(tmp, filepath.FromSlash(f))
 	exists := exec.Command("git", "cat-file", "-e", "HEAD:"+f)
 	exists.Dir = dir
-	if exists.Run() != nil {
+	if trace.Run(exists) != nil {
 		// Deleted on the branch: delete it on the base too.
 		if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
 			return err
@@ -123,7 +124,7 @@ func overlay(dir, tmp, f string) error {
 	}
 	cmd := exec.Command("git", "show", "HEAD:"+f)
 	cmd.Dir = dir
-	body, err := cmd.Output()
+	body, err := trace.Output(cmd)
 	if err != nil {
 		return fmt.Errorf("reading %s at HEAD: %w", f, err)
 	}
@@ -147,9 +148,9 @@ func cacheKey(dir, base string, files, cmds []string) string {
 func gitOut(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	out, err := cmd.Output()
+	out, err := trace.Output(cmd)
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		return "", trace.Failed(cmd.Args, err, nil)
 	}
 	return strings.TrimRight(string(out), "\n"), nil
 }

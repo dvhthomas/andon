@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/dvhthomas/andon"
+	"github.com/dvhthomas/andon/internal/trace"
 	"io"
 	"io/fs"
 	"maps"
@@ -37,72 +38,46 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprint(os.Stderr, usageText())
-		os.Exit(2)
-	}
-	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "adn:", err)
-		if errors.As(err, new(refusal)) {
-			os.Exit(2)
-		}
-		os.Exit(1)
-	}
+	os.Exit(describe(os.Stderr, run(os.Args[1:])))
 }
 
-// run dispatches from the command table, so every command has its help.
+// run checks the call against the command table, then dispatches from it,
+// so every command has its help and no command starts on a wrong call.
 func run(args []string) error {
+	verbose, args := verboseFlag(args)
+	if verbose {
+		trace.To(errOut())
+		defer trace.To(nil)
+	}
+	if len(args) == 0 {
+		_, _ = fmt.Fprint(errOut(), usageText())
+		return usageErr("run `adn help` for this list, or `adn guide` for how the commands fit together", "no command given")
+	}
 	switch args[0] {
 	case "help", "-h", "--help", "-help":
 		return cmdHelp(os.Stdout, args[1:])
-	case "--version", "-version", "-v":
+	case "--version", "-version":
 		return cmdVersion()
 	}
 	c, rest, ok := find(args)
 	if !ok {
-		return fmt.Errorf("%w: %q; %s", errNoCommand, strings.Join(args, " "), nearCommands(args[0]))
+		return noCommand(args)
 	}
 	if wantsHelp(rest) {
 		return printHelp(os.Stdout, c)
 	}
-	if c.Flags == nil && len(c.Args) == 0 {
-		if err := noArgs(c.Name, rest); err != nil {
-			return err
-		}
+	if err := checkCall(c, rest); err != nil {
+		return err
 	}
 	if !runsAnywhere[c.Name] {
 		if err := atRepoTop("."); err != nil {
 			return err
 		}
 	}
-	return c.Run(rest)
-}
-
-// runsAnywhere are the commands that need no repo: they print what andon
-// is, or (guard) find the repo from the agent's own folder.
-var runsAnywhere = map[string]bool{"guide": true, "version": true, "guard": true}
-
-// atRepoTop refuses a folder that is not the top of a git repo. andon's
-// evidence is git's: commits, their messages, the tree a gate passed on. Its
-// settings live at the top, so a command run from a subfolder would not find
-// them and init would adopt the subfolder. It looks for .git on disk instead
-// of asking git, so every command stays a few milliseconds.
-func atRepoTop(dir string) error {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return err
-	}
-	for d := abs; ; d = filepath.Dir(d) {
-		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil { // a folder, or a file in a worktree
-			if d == abs {
-				return nil
-			}
-			return fmt.Errorf("run adn from the repo's top folder, %s (this is %s); andon's settings and checks are for the whole repo", d, abs)
-		}
-		if filepath.Dir(d) == d {
-			return fmt.Errorf("%s is not in a git repo; andon checks work by its commits, so run `git init` first (and commit what is here), then `adn init`", abs)
-		}
-	}
+	start := time.Now()
+	err := c.Run(rest)
+	trace.Printf("%s took %d ms", c.Name, time.Since(start).Milliseconds())
+	return err
 }
 
 func cmdRoles([]string) error {
@@ -167,7 +142,7 @@ func textDiff(a, b []byte) (string, error) {
 	if err := os.WriteFile(pb, b, 0o600); err != nil {
 		return "", err
 	}
-	out, err := exec.Command("git", "diff", "--no-index", "--no-color", pa, pb).Output()
+	out, err := trace.Output(exec.Command("git", "diff", "--no-index", "--no-color", pa, pb))
 	var exit *exec.ExitError
 	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) { // 1 means "they differ"
 		return "", fmt.Errorf("git diff: %w", err)
@@ -191,7 +166,7 @@ func cmdInit(args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected %q: every value goes with a flag; quote a gate command that has spaces, e.g. --gate 'go test ./...'", fs.Args())
+		return callErr("init", "unexpected %q: every value goes with a flag; quote a gate command that has spaces, e.g. --gate 'go test ./...'", fs.Args())
 	}
 	o, err := proposedSettings(opts)
 	if err != nil {
@@ -389,17 +364,35 @@ func askYes(question string) bool {
 	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
 }
 
-func load() (config.Config, error) { return config.Load(".") }
+func load() (config.Config, error) {
+	cfg, err := config.Load(".")
+	if err != nil {
+		return cfg, withHint(err, "andon.yaml explains every setting in its comments; `adn init` writes a new one")
+	}
+	trace.Printf("settings andon.yaml: gate %q, red %q, main %q, ignore %q", cfg.Gate, cfg.Red, cfg.Main, cfg.Ignore)
+	return cfg, nil
+}
 
 func report(name string, problems []check.Problem) error {
 	if len(problems) == 0 {
 		fmt.Printf("%s: ok\n", name)
 		return nil
 	}
+	rules := map[string]int{}
 	for _, p := range problems {
 		fmt.Println(p)
+		rules[p.Rule]++
 	}
-	return fmt.Errorf("%s: %d problem(s)", name, len(problems))
+	var counts []string
+	for _, r := range slices.Sorted(maps.Keys(rules)) {
+		counts = append(counts, fmt.Sprintf("%s %d", r, rules[r]))
+	}
+	noun := "problems"
+	if len(problems) == 1 {
+		noun = "problem"
+	}
+	return withHint(fmt.Errorf("%s: %d %s (%s)", name, len(problems), noun, strings.Join(counts, ", ")),
+		fmt.Sprintf("each line above is RULE: WHERE: WHAT TO CHANGE; `adn %s --help` explains every rule", name))
 }
 
 func cmdCheck() error {
@@ -476,6 +469,12 @@ func readBranch(baseFlag string) (branchState, []check.Problem, error) {
 	if err != nil {
 		return branchState{}, nil, err
 	}
+	if baseFlag != "" {
+		if _, err := gitOut(".", "rev-parse", "--verify", "--quiet", baseFlag+"^{commit}"); err != nil {
+			return branchState{}, nil, usageErr("give a branch name (`git branch -a` lists them) or a commit hash, or leave --base out to compare with "+cfg.Main,
+				"--base %s names no branch, tag or commit in this repo", baseFlag)
+		}
+	}
 	base, err := branch.Base(".", baseFlag, cfg.Main, cfg.AdoptedAt)
 	if err != nil {
 		return branchState{}, nil, err
@@ -522,7 +521,7 @@ func baseFlag(name string, args []string) (string, error) {
 	var o baseOpts
 	fs, err := parseFlags(name, o.define, args)
 	if err == nil && fs.NArg() > 0 {
-		err = fmt.Errorf("unexpected %q; give the revision with --base REV", fs.Args())
+		err = callErr("branch", "unexpected %q; give the revision with --base REV", fs.Args())
 	}
 	return o.base, err
 }
@@ -650,10 +649,10 @@ func cmdGate(args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected %q; `adn gate` runs the gate from andon.yaml and takes only flags", fs.Args())
+		return callErr("gate", "unexpected %q; `adn gate` runs the gate from andon.yaml and takes only flags", fs.Args())
 	}
 	if o.issue != 0 && o.as == "" {
-		return fmt.Errorf("--issue needs --as, the role recording the pass (developer, by default)")
+		return callErr("gate", "--issue needs --as, the role recording the pass (developer, by default)")
 	}
 	out, issueID, as := &o.out, &o.issue, &o.as
 	cfg, err := load()
@@ -801,6 +800,11 @@ func cmdContext(paths []string) error {
 	if err != nil {
 		return err
 	}
+	for _, p := range paths {
+		if _, err := os.Stat(p); err != nil {
+			_, _ = fmt.Fprintf(errOut(), "adn: note: %s does not exist yet; listing what applies to that path anyway\n", p)
+		}
+	}
 	for _, it := range fctx.For(os.DirFS("."), cfg, paths) {
 		fmt.Printf("%-40s %s\n", it.Path, it.Reason)
 	}
@@ -811,7 +815,7 @@ func cmdContext(paths []string) error {
 // staged file is in that role's lane.
 func cmdHook(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: adn hook commit-msg FILE")
+		return callErr("hook commit-msg", "usage: adn hook commit-msg FILE")
 	}
 	msg, err := os.ReadFile(args[0])
 	if err != nil {
@@ -983,14 +987,15 @@ func redCheck(cfg config.Config, state string) (tracker.Event, error) {
 func store() (tracker.Backend, error) {
 	where := os.Getenv("ANDON_TRACKER")
 	if where == "" {
-		return nil, fmt.Errorf("set ANDON_TRACKER to the issue directory, or to github:OWNER/REPO")
+		return nil, usageErr("export ANDON_TRACKER=\"$HOME/work/<repo>-issues\" to keep issues as files in that folder (made on first use, outside the repo), or export ANDON_TRACKER=github:OWNER/REPO to keep them as GitHub Issues; `adn help issue new` explains both",
+			"ANDON_TRACKER is not set, so there is no tracker to keep issues in")
 	}
 	repo, ok := strings.CutPrefix(where, "github:")
 	if !ok {
 		return tracker.Local{Dir: where}, nil
 	}
 	if owner, name, ok := strings.Cut(repo, "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-		return nil, fmt.Errorf("ANDON_TRACKER=%s: want github:OWNER/REPO", where)
+		return nil, usageErr("for example ANDON_TRACKER=github:my-org/my-app; for a folder instead, give its path", "ANDON_TRACKER=%s names no GitHub repository: after github: it needs OWNER/REPO", where)
 	}
 	if os.Getenv("ANDON_EVIDENCE") == "" {
 		return nil, fmt.Errorf("a GitHub tracker keeps no files: set ANDON_EVIDENCE to the directory evidence is stored in")
@@ -1053,14 +1058,14 @@ func withStore(fn func(tracker.Backend, []string) error) func([]string) error {
 func issueNumber(arg string) (int, error) {
 	n, err := strconv.Atoi(strings.TrimPrefix(arg, "#"))
 	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("%q is not an issue number; give it as a number, e.g. 12", arg)
+		return 0, usageErr("issue numbers are plain numbers, as `adn issue list` shows them", "%q is not an issue number; give it as a number, e.g. 12", arg)
 	}
 	return n, nil
 }
 
 func issueShow(s tracker.Backend, args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: adn issue show N")
+		return callErr("issue show", "usage: adn issue show N")
 	}
 	id, err := issueNumber(args[0])
 	if err != nil {
@@ -1144,7 +1149,7 @@ func issueNew(s tracker.Backend, args []string) error {
 		}
 	}
 	if fs.NArg() == 0 || !knownRole(cfg, *as) {
-		return fmt.Errorf("usage: issue new --as ROLE --type TYPE TITLE (ROLE one of %v)", branch.Roles(cfg))
+		return callErr("issue new", "usage: issue new --as ROLE --type TYPE TITLE (ROLE one of %v)", branch.Roles(cfg))
 	}
 	flow, flowHash, err := currentWorkflow(cfg)
 	if err != nil {
@@ -1178,7 +1183,7 @@ func issueNew(s tracker.Backend, args []string) error {
 
 func issueMove(s tracker.Backend, args []string) error {
 	if len(args) < 2 || strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[1], "-") {
-		return fmt.Errorf("usage: adn issue move N STATE --as ROLE [flags]: the number and the state come first")
+		return callErr("issue move", "usage: adn issue move N STATE --as ROLE [flags]: the number and the state come first")
 	}
 	id, err := issueNumber(args[0])
 	if err != nil {
@@ -1191,10 +1196,10 @@ func issueMove(s tracker.Backend, args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected %q; quote a reason with spaces as one argument, e.g. --reason \"the spec is silent on refunds\"", fs.Args())
+		return callErr("issue move", "unexpected %q; quote a reason with spaces as one argument, e.g. --reason \"the spec is silent on refunds\"", fs.Args())
 	}
 	if o.as == "" {
-		return fmt.Errorf("--as is required: the role making the move")
+		return callErr("issue move", "--as is required: the role making the move")
 	}
 	given := 0
 	for _, v := range []string{o.evidence, o.reason, o.spec} {
@@ -1203,7 +1208,7 @@ func issueMove(s tracker.Backend, args []string) error {
 		}
 	}
 	if given > 1 {
-		return fmt.Errorf("give at most one of --evidence, --reason and --spec; a move records one piece of evidence")
+		return callErr("issue move", "give at most one of --evidence, --reason and --spec; a move records one piece of evidence")
 	}
 	as, evFile, reason, spec, spinOff := &o.as, &o.evidence, &o.reason, &o.spec, &o.spinOff
 	current, err := s.Get(id)
@@ -1449,7 +1454,7 @@ func proof(is tracker.Issue, file, reason, spec string) (tracker.Proof, error) {
 
 func issueBrief(s tracker.Backend, args []string) error {
 	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
-		return fmt.Errorf("usage: adn issue brief N [--dir DIR]: the number comes first")
+		return callErr("issue brief", "usage: adn issue brief N [--dir DIR]: the number comes first")
 	}
 	id, err := issueNumber(args[0])
 	if err != nil {
@@ -1461,7 +1466,7 @@ func issueBrief(s tracker.Backend, args []string) error {
 		return err
 	}
 	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected %q; `adn issue brief` takes one issue number", fs.Args())
+		return callErr("issue brief", "unexpected %q; `adn issue brief` takes one issue number", fs.Args())
 	}
 	dir := &o.dir
 	is, err := s.Get(id)
@@ -1634,7 +1639,7 @@ func repoCheck(cfg config.Config) []check.Problem {
 func gitIgnored(paths []string) map[string]bool {
 	cmd := exec.Command("git", "check-ignore", "--no-index", "--stdin")
 	cmd.Stdin = strings.NewReader(strings.Join(paths, "\n") + "\n")
-	out, _ := cmd.Output() // exit status 1 means none is ignored
+	out, _ := trace.Output(cmd) // exit status 1 means none is ignored
 	ignored := map[string]bool{}
 	for line := range strings.Lines(string(out)) {
 		ignored[strings.TrimSuffix(line, "\n")] = true
@@ -1645,9 +1650,9 @@ func gitIgnored(paths []string) map[string]bool {
 func gitOut(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
+	out, err := trace.CombinedOutput(cmd)
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, out)
+		return "", trace.Failed(cmd.Args, err, out)
 	}
 	return strings.TrimSpace(string(out)), nil
 }

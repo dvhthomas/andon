@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/dvhthomas/andon/internal/trace"
 	"io/fs"
 	"os/exec"
 	"path"
@@ -96,9 +97,9 @@ func parseTrailers(s string) map[string][]string {
 func git(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
+	out, err := trace.CombinedOutput(cmd)
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, out)
+		return "", trace.Failed(cmd.Args, err, out)
 	}
 	return string(out), nil
 }
@@ -135,7 +136,7 @@ func (r *Rev) Open(name string) (fs.File, error) {
 	}
 	cmd := exec.Command("git", "show", r.Rev+":"+name)
 	cmd.Dir = r.Dir
-	data, err := cmd.Output()
+	data, err := trace.Output(cmd)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
@@ -212,7 +213,7 @@ func Base(dir, explicit, mainBranch, adoptedAt string) (string, error) {
 func Contains(dir, rev string) bool {
 	cmd := exec.Command("git", "merge-base", "--is-ancestor", rev, "HEAD")
 	cmd.Dir = dir
-	return cmd.Run() == nil
+	return trace.Run(cmd) == nil
 }
 
 // ChangedFiles lists files that differ between base and the tip of ref.
@@ -271,13 +272,17 @@ func GitGrep(dir, rev, ere string) (map[string][]string, error) {
 	}
 	cmd := exec.Command("git", append(args, "--")...)
 	cmd.Dir = dir
-	out, err := cmd.Output()
+	out, err := trace.Output(cmd)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return map[string][]string{}, nil // no match
 	}
 	if err != nil {
-		return nil, fmt.Errorf("git grep: %w", err)
+		var stderr []byte
+		if exit != nil {
+			stderr = exit.Stderr
+		}
+		return nil, trace.Failed(cmd.Args, err, stderr)
 	}
 	found := map[string][]string{}
 	for line := range strings.Lines(string(out)) {

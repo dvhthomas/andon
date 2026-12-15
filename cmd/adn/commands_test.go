@@ -179,20 +179,20 @@ func TestAMistakeOnTheCommandLineSaysWhatWasExpected(t *testing.T) {
 	}{
 		{[]string{"gate", "--bogus"}, "adn gate --help"},
 		{[]string{"gate", "--issue", "3"}, "--issue needs --as"},
-		{[]string{"check", "extra"}, "takes no arguments"},
+		{[]string{"check", "extra"}, "takes nothing after its name"},
 		{[]string{"issue", "show", "#x"}, "not an issue number"},
 		{[]string{"issue", "move", "--as", "pm", "3", "specifying"}, "the number and the state come first"},
 		{[]string{"issue", "move", "3", "specifying"}, "--as is required"},
 		{[]string{"issue", "move", "3", "specifying", "--as", "pm", "--reason", "a b c", "--spec", "X-1"}, "at most one of"},
 		{[]string{"issue", "move", "3", "specifying", "--as", "pm", "--reason", "too", "many", "words"}, "quote a reason"},
 		{[]string{"issue", "new", "--as", "pm", "--blocked-by", "4,x", "title"}, "--blocked-by"},
-		{[]string{"nonsense"}, "no such command"},
+		{[]string{"nonsense"}, "no command `adn nonsense`"},
 		{[]string{"issue", "move", "3", "design-review", "--as", "tester", "--evidence", "a.mp4", "--evidence", "b.md"}, "--evidence was given more than once"},
 		{[]string{"issue", "edit", "3"}, "`adn issue move`"},
 	} {
-		err := run(tc.args)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%v: want an error containing %q, got %v", tc.args, tc.want, err)
+		got, code := say(t, tc.args...)
+		if code == exitOK || !strings.Contains(got, tc.want) {
+			t.Errorf("%v: want an error or hint containing %q, got (exit %d):\n%s", tc.args, tc.want, code, got)
 		}
 	}
 }

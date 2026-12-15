@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/dvhthomas/andon/internal/trace"
 	"io"
 	"os/exec"
 	"slices"
@@ -433,7 +434,7 @@ func GHCLI(stdin []byte, args ...string) ([]byte, error) {
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	out, err := trace.Output(cmd)
 	if err != nil {
 		return append(out, stderr.Bytes()...), err
 	}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -44,6 +43,7 @@ var envDocs = []argDoc{
 	{"ANDON_EVIDENCE", "The directory evidence files are copied into, each named by the hash of its contents, so a changed or lost file is noticed. Defaults to $ANDON_TRACKER/evidence for a directory tracker. Required for a GitHub tracker, which keeps no files. Like the tracker, keep it outside the repo or in .gitignore."},
 	{"ANDON_ROLE", "The role an agent session works as, for `adn guard`: set it in the harness's environment for that session, e.g. ANDON_ROLE=tester, so guard also refuses files outside that role's lane. Never set it to person."},
 	{"ANDON_ACT_FOR_PERSON", "Only for testing andon itself with no person present: the reason, at least three words, that an agent is making a person's move. The move is recorded as made on the person's behalf, with this reason. Never set it in real work; a person's move normally needs the person at a terminal."},
+	{"ANDON_VERBOSE", "Set to 1 to have every command print, to stderr, what it does: where its settings came from, each process it starts (git, gh, the gate's commands) with its folder, time and outcome, and how long the command took. The same as giving -v or --verbose to any command. Normal output on stdout does not change, so it is safe in scripts and hooks."},
 	{"ANDON_BIN", "Read by the git hooks in .githooks, not by adn itself: the path to the adn binary when it is not on PATH."},
 }
 
@@ -363,7 +363,7 @@ func parseFlags(name string, define func(*flag.FlagSet), args []string) (*flag.F
 	fs.SetOutput(io.Discard) // the error is returned, with a pointer to --help
 	define(fs)
 	if err := fs.Parse(args); err != nil {
-		return fs, fmt.Errorf("%w; run `adn %s --help` for every flag", err, name)
+		return fs, usageErr(fmt.Sprintf("`adn %s --help` shows every flag, with examples", name), "%v", err)
 	}
 	return fs, onlyOnce(fs, name, args)
 }
@@ -389,16 +389,9 @@ func onlyOnce(fs *flag.FlagSet, name string, args []string) error {
 			continue
 		}
 		if seen[key] {
-			return fmt.Errorf("--%s was given more than once; it takes one value, and the earlier one would be lost. Run `adn %s --help`", key, name)
+			return callErr(name, "--%s was given more than once; it takes one value, and the earlier one would be lost", key)
 		}
 		seen[key] = true
-	}
-	return nil
-}
-
-func noArgs(name string, args []string) error {
-	if len(args) > 0 {
-		return fmt.Errorf("`adn %s` takes no arguments, got %q; run `adn %s --help`", name, args, name)
 	}
 	return nil
 }
@@ -501,6 +494,21 @@ func usageText() string {
 			}
 		}
 	}
+	b.WriteString("\nAny command:\n")
+	fmt.Fprintf(&b, "  %-18s %s\n", "-h, --help", "that command's purpose, flags, arguments and examples")
+	fmt.Fprintf(&b, "  %-18s %s\n", "-v, --verbose", "also print to stderr each process run, with its time and outcome")
+	b.WriteString("\nExit status:\n")
+	for _, s := range []struct {
+		code  int
+		means string
+	}{
+		{exitOK, "done; every check passed"},
+		{exitFailed, "a check found problems, or something andon ran failed: fix the work"},
+		{exitRefused, "guard refused a write (agent hooks read 2 as blocked)"},
+		{exitUsage, "the call was wrong (command, flag, argument, folder or variable): fix the command line; the hint says how"},
+	} {
+		fmt.Fprintf(&b, "  %-3d %s\n", s.code, s.means)
+	}
 	b.WriteString("\nEnvironment:\n")
 	for _, e := range envDocs {
 		fmt.Fprintf(&b, "  %s\n", e.Name)
@@ -528,24 +536,7 @@ func cmdHelp(w io.Writer, args []string) error {
 	}
 	c, rest, ok := find(args)
 	if !ok || len(rest) > 0 {
-		return fmt.Errorf("no command %q; `adn help` lists them", strings.Join(args, " "))
+		return noCommand(args)
 	}
 	return printHelp(w, c)
-}
-
-var errNoCommand = errors.New("no such command")
-
-// nearCommands names the commands that start with the word typed, or points
-// at the full list.
-func nearCommands(first string) string {
-	var near []string
-	for _, c := range commands() {
-		if strings.HasPrefix(c.Name, first+" ") {
-			near = append(near, "`adn "+c.Name+"`")
-		}
-	}
-	if len(near) == 0 {
-		return "`adn help` lists every command"
-	}
-	return "did you mean one of " + strings.Join(near, ", ") + "?"
 }
