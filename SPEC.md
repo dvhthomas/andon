@@ -69,10 +69,10 @@ spec, or carries `Spec: none — <reason of three or more words>`. Checked for
 the branch as a whole.
 
 ### B-BRANCH-02 Code changes declare what they taught
-A branch that changes code (B-CODE-01) carries `Compound: <path>` naming a record
-the branch added or changed, `Compound: <ID>` naming a spec item (B-BRANCH-07),
-or `Compound: none — <reason>`. Docs-only branches
-are exempt.
+A branch that changes code (B-CODE-01) carries `Learned: <path>` naming a record
+the branch added or changed, `Learned: <ID>` naming a spec item (B-BRANCH-07),
+or `Learned: none — <reason>`. Docs-only branches are exempt. A `Compound:`
+line, the older name, counts the same.
 
 ### B-GRAPH-01 Work moves only along legal edges, by the edge's role
 A move that is not an edge is refused and the legal moves are listed. A move by
@@ -150,14 +150,14 @@ claiming one. When the spec cannot settle it, the PM sends it to a person.
 
 ### B-BRANCH-03 Returned work names what it taught
 An issue that was sent back may not reach merge-ready on a branch whose only
-compound declaration is `none`.
+learned declaration is `none`.
 
 ### B-BRANCH-04 History before adoption is not judged
 `adn init` on an existing repo records the adoption commit; the branch
 rules compare against the merge-base with main, or the adoption commit.
 
 ### B-BRANCH-07 A lesson that is a rule is named as a proven spec item
-`Compound:` may name a spec item ID instead of a path, when what the change
+`Learned:` may name a spec item ID instead of a path, when what the change
 taught is a rule the product must follow. It is accepted only when the item is
 in the standing spec at the branch's tip, the branch changed the spec, and a
 test cites the item.

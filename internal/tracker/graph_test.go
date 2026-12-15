@@ -202,13 +202,13 @@ func TestABugTheSpecCannotSettleGoesToAPerson(t *testing.T) {
 // spec: B-BRANCH-03
 func TestReturnedWorkMayNotDeclareNothingLearned(t *testing.T) {
 	is := Issue{ID: 1, Returns: map[string]int{"verifying>building": 1}}
-	if err := CompoundNoneRefused(is, true); err == nil {
-		t.Fatal("a returned issue declared Compound: none")
+	if err := LearnedNoneRefused(is, true); err == nil {
+		t.Fatal("a returned issue declared Learned: none")
 	}
-	if err := CompoundNoneRefused(is, false); err != nil {
+	if err := LearnedNoneRefused(is, false); err != nil {
 		t.Fatalf("a named record was refused: %v", err)
 	}
-	if err := CompoundNoneRefused(Issue{ID: 2}, true); err != nil {
+	if err := LearnedNoneRefused(Issue{ID: 2}, true); err != nil {
 		t.Fatalf("a clean issue may declare none: %v", err)
 	}
 }

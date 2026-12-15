@@ -133,7 +133,7 @@ also called a build pass.
 
 **Code.** Every file except Markdown, andon's own settings and the paths
 `andon.yaml` says to ignore. Andon never needs to know the language: a
-change to code needs the `Spec:` and `Compound:` decisions below, whatever
+change to code needs the `Spec:` and `Learned:` decisions below, whatever
 the files are called.
 
 **Failure line.** Optional: `failure_line` in `andon.yaml`, a pattern
@@ -174,11 +174,11 @@ why it was made. A runbook (in `docs/ops/`) is the steps for an operational
 job, such as a release. They are how what one piece of work learned reaches
 the next.
 
-**Compound line.** A line in a commit message, `Compound: <file>`, naming
+**Learned line.** A line in a commit message, `Learned: <file>`, naming
 the lesson, decision or runbook a branch added, or the ID of a spec item it
-wrote (`Compound: B-...`) when the lesson is a rule the product must follow,
-or `Compound: none — <reason>` when it added none. Like `Role:`, it must be in the message's last
-paragraph, the block git reads as **trailers**: put `Compound:`, `Role:`
+wrote (`Learned: B-...`) when the lesson is a rule the product must follow,
+or `Learned: none — <reason>` when it added none. Like `Role:`, it must be in the message's last
+paragraph, the block git reads as **trailers**: put `Learned:`, `Role:`
 and any other such lines together at the end, with no blank line between
 them. Every branch that changes code needs one before review
 can finish.
@@ -271,7 +271,7 @@ around a refusal. These are the checks that refuse moves most often:
 - **Entering spec review:** a spec ID must not already be in use on another
   open branch.
 - **Entering merge-ready:** every commit kept to its lane, spec items proven
-  before are still proven, the compound line is there, the branch includes the
+  before are still proven, the learned line is there, the branch includes the
   latest `main`, and no other open issue's branch changes the same files. If
   the branch is only out of date with `main`, run `adn rebase`; if git
   needs a decision to combine them, the work goes back to building.
@@ -283,12 +283,12 @@ outside your lane, and anything that looks like a password or key: keep
 secrets in a password manager or secrets store, and commit only a
 reference to them.
 
-A branch that changes code must also carry a compound line, naming the
-lesson, decision or runbook it added: `Compound: <path>`. When what it
+A branch that changes code must also carry a learned line, naming the
+lesson, decision or runbook it added: `Learned: <path>`. When what it
 learned is a rule the product must follow, the lesson goes into the spec
-instead: a new spec item, cited by a test, named as `Compound: <ID>`; andon
+instead: a new spec item, cited by a test, named as `Learned: <ID>`; andon
 accepts it only if the branch changed the spec and a test proves the item.
-Otherwise `Compound: none — <reason>`. An issue that was sent back at least
+Otherwise `Learned: none — <reason>`. An issue that was sent back at least
 once may not say none: a miss usually means the spec lacked a rule.
 
 ### What counts as proof

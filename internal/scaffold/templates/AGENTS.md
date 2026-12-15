@@ -29,8 +29,8 @@ None yet. Each one is listed here, one line each.
    once per committed tree. `adn spec` shows which spec items are proven.
 2. A test cites the spec item it proves with `spec: <ID>`.
 3. Every commit carries `Role: <role>`. A branch that changes code carries
-   `Compound: <path of the note, decision or runbook it added>`, or the ID of
+   `Learned: <path of the note, decision or runbook it added>`, or the ID of
    the spec item it wrote when what it learned is a rule the product must
-   follow (`Compound: B-...`, proven by a test), or `Compound: none — <reason>`.
+   follow (`Learned: B-...`, proven by a test), or `Learned: none — <reason>`.
 4. Before editing, run `adn context <paths>` for the files you are about
    to touch, and read what it lists.

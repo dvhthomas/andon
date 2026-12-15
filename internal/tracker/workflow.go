@@ -23,7 +23,7 @@ const (
 	CheckSpecIDsUnique = "spec-ids-unique" // the spec's IDs are not used on another open branch
 	CheckBuildFinished = "build-finished"  // the last gate pass in the build state had no failures and is for this code
 	CheckRed           = "red"             // the branch's tests fail at its starting point
-	CheckBranchRules   = "branch-rules"    // lanes kept, spec items still proven, compound line present
+	CheckBranchRules   = "branch-rules"    // lanes kept, spec items still proven, learned line present
 	CheckIncludesMain  = "includes-main"   // the branch includes the latest main
 	CheckNoOverlap     = "no-overlap"      // no branch waiting to merge changes the same files
 )
@@ -33,7 +33,7 @@ var CheckNames = map[string]string{
 	CheckSpecIDsUnique: "the spec's IDs are not already used on another open branch",
 	CheckBuildFinished: "the last gate pass recorded in the build state had no failures and is for exactly this code",
 	CheckRed:           "red check: the branch's tests fail on the code at the branch's starting point",
-	CheckBranchRules:   "every commit kept to its role's files, spec items proven before are still proven, and the branch has a compound line",
+	CheckBranchRules:   "every commit kept to its role's files, spec items proven before are still proven, and the branch has a learned line",
 	CheckIncludesMain:  "the branch includes the latest main",
 	CheckNoOverlap:     "no other branch waiting to merge changes the same files",
 }

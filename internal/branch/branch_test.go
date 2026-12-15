@@ -38,7 +38,7 @@ func good() ([]Commit, []string) {
 	return []Commit{
 		commit("a", "pm", nil, "SPEC.md"),
 		commit("b", "developer", nil, "main.go", "main_test.go"),
-		commit("c", "developer", map[string][]string{"Compound": {"docs/knowledge/x.md"}}, "docs/knowledge/x.md"),
+		commit("c", "developer", map[string][]string{"Learned": {"docs/knowledge/x.md"}}, "docs/knowledge/x.md"),
 	}, []string{
 		"SPEC.md", "main.go", "main_test.go", "docs/knowledge/x.md",
 	}
@@ -127,7 +127,7 @@ func TestCodeChangeWithoutACompoundDeclarationFails(t *testing.T) {
 	cs, head := good()
 	cs = cs[:2]
 	got := msgs(cfg(), cs, head)
-	if len(got) != 1 || !strings.Contains(got[0], "no `Compound:` trailer") {
+	if len(got) != 1 || !strings.Contains(got[0], "no `Learned:` line") {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -145,7 +145,7 @@ func TestCompoundMustNameARecordThisBranchChanged(t *testing.T) {
 // spec: B-BRANCH-02
 func TestCompoundNoneNeedsARealReason(t *testing.T) {
 	cs, head := good()
-	cs[2] = commit("c", "developer", map[string][]string{"Compound": {"none — n/a"}})
+	cs[2] = commit("c", "developer", map[string][]string{"Learned": {"none — n/a"}})
 	got := msgs(cfg(), cs, head)
 	if len(got) != 1 || !strings.Contains(got[0], "at least three words") {
 		t.Fatalf("got %v", got)
@@ -157,8 +157,8 @@ func TestCompoundNoneNeedsARealReason(t *testing.T) {
 func TestAChangeToAnyCodeNeedsTheDecisionsWhateverItsLanguage(t *testing.T) {
 	cs := []Commit{commit("a", "developer", nil, "Taskfile.yml", "web/src/App.svelte")}
 	got := strings.Join(msgs(cfg(), cs, []string{"Taskfile.yml", "web/src/App.svelte"}), "\n")
-	if !strings.Contains(got, "compound") || !strings.Contains(got, "spec") {
-		t.Fatalf("a change to non-Go code should need the Spec and Compound decisions:\n%s", got)
+	if !strings.Contains(got, "learned") || !strings.Contains(got, "spec") {
+		t.Fatalf("a change to non-Go code should need the Spec and Learned decisions:\n%s", got)
 	}
 }
 
@@ -193,11 +193,11 @@ func TestAProofMayNotBeLostAndANewItemNeedsATest(t *testing.T) {
 }
 
 // spec: B-BRANCH-03
-func TestCompoundNoneOnlyIsTheBranchAsAWhole(t *testing.T) {
-	none := Commit{Trailers: map[string][]string{"Compound": {"none — nothing here at all"}}}
-	named := Commit{Trailers: map[string][]string{"Compound": {"docs/knowledge/x.md"}}}
-	if !CompoundNoneOnly([]Commit{none}) || CompoundNoneOnly([]Commit{none, named}) || CompoundNoneOnly(nil) {
-		t.Fatal("CompoundNoneOnly misread the branch")
+func TestLearnedNoneOnlyIsTheBranchAsAWhole(t *testing.T) {
+	none := Commit{Trailers: map[string][]string{"Learned": {"none — nothing here at all"}}}
+	named := Commit{Trailers: map[string][]string{"Learned": {"docs/knowledge/x.md"}}}
+	if !LearnedNoneOnly([]Commit{none}) || LearnedNoneOnly([]Commit{none, named}) || LearnedNoneOnly(nil) {
+		t.Fatal("LearnedNoneOnly misread the branch")
 	}
 }
 
@@ -259,7 +259,7 @@ func TestALessonThatIsARuleIsNamedAsAProvenSpecItem(t *testing.T) {
 	code := commit("b", "developer", nil, "main.go", "main_test.go")
 	specEdit := commit("a", "pm", nil, "SPEC.md")
 	spec := SpecAtHead{IDs: []string{"B-RUN-01", "B-RUN-02"}, Uncited: []string{"B-RUN-02"}}
-	named := func(id string) map[string][]string { return map[string][]string{"Compound": {id}} }
+	named := func(id string) map[string][]string { return map[string][]string{"Learned": {id}} }
 	head := []string{"SPEC.md", "main.go", "main_test.go"}
 	for _, tc := range []struct {
 		name    string
@@ -274,7 +274,7 @@ func TestALessonThatIsARuleIsNamedAsAProvenSpecItem(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string
 			for _, p := range Check(cfg(), tc.commits, head, spec) {
-				if p.Rule == "compound" {
+				if p.Rule == "learned" {
 					got = append(got, p.String())
 				}
 			}
@@ -282,8 +282,27 @@ func TestALessonThatIsARuleIsNamedAsAProvenSpecItem(t *testing.T) {
 			case tc.want == "" && len(got) != 0:
 				t.Fatalf("refused: %v", got)
 			case tc.want != "" && (len(got) != 1 || !strings.Contains(got[0], tc.want)):
-				t.Fatalf("want one compound problem containing %q, got %v", tc.want, got)
+				t.Fatalf("want one learned problem containing %q, got %v", tc.want, got)
 			}
 		})
+	}
+}
+
+// spec: B-BRANCH-02
+func TestTheLessonLineIsLearnedAndTheOldNameStillCounts(t *testing.T) {
+	code := commit("a", "developer", map[string][]string{"Spec": {"none — renames a private helper only"}}, "main.go")
+	head := []string{"main.go", "docs/knowledge/x.md"}
+	for _, key := range []string{"Learned", "Compound"} {
+		lesson := commit("b", "developer", map[string][]string{key: {"docs/knowledge/x.md"}}, "docs/knowledge/x.md")
+		if got := msgs(cfg(), []Commit{code, lesson}, head); len(got) != 0 {
+			t.Errorf("%s: a branch naming its lesson was refused: %v", key, got)
+		}
+	}
+	got := strings.Join(msgs(cfg(), []Commit{code}, head), "\n")
+	if !strings.Contains(got, "learned: branch: no `Learned:` line") {
+		t.Errorf("a branch with no lesson line should be told to add `Learned:`, got:\n%s", got)
+	}
+	if !LearnedNoneOnly([]Commit{commit("c", "developer", map[string][]string{"Learned": {"none — x y z"}})}) {
+		t.Error("`Learned: none` should count as declaring none")
 	}
 }

@@ -24,7 +24,7 @@
      v                                |
   reviewing --------------------------+
      |  reviewer: gate pass
-     |  [red check, lanes, spec still proven, compound line,
+     |  [red check, lanes, spec still proven, learned line,
      |   branch includes latest main, no other branch changes the same files]
      v
   merge-ready

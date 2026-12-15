@@ -181,8 +181,8 @@ func commands() []command {
 		{
 			Name: "branch", Group: groupChecks,
 			Synopsis: "[--base REV]",
-			Summary:  "the current branch keeps the rules: lanes, proven spec items, the compound line",
-			About: "Checks every commit on the current branch since --base: each names a known role in its `Role:` line and changes only files that role may change; spec items proven before the branch are still proven; and a branch that changes code has a `Compound:` line naming what it recorded for next time: a note, decision or runbook, or a spec item it wrote and a test proves (or `Compound: none` with a reason).\n\n" +
+			Summary:  "the current branch keeps the rules: lanes, proven spec items, the learned line",
+			About: "Checks every commit on the current branch since --base: each names a known role in its `Role:` line and changes only files that role may change; spec items proven before the branch are still proven; and a branch that changes code has a `Learned:` line naming what it recorded for next time: a note, decision or runbook, or a spec item it wrote and a test proves (or `Learned: none` with a reason).\n\n" +
 				"Prints each problem and exits non-zero if there are any. The reviewer's move to merge-ready runs it.",
 			Flags:    func(fs *flag.FlagSet) { (&baseOpts{}).define(fs) },
 			Examples: []example{{"adn branch", "check the branch against where it left main"}, {"adn branch --base v1.2.0", "check every commit since the tag v1.2.0"}},

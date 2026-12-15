@@ -15,7 +15,7 @@ before anything else. `adn guide` explains the whole process.
 - What the tool must do: `SPEC.md`.
 - Roles, the workflow graph, and when to stop: `adn guide` (source:
   `docs/process/guide.md`, tables filled from the code).
-- Reconcile and compound, the step no change skips: `docs/process/compound.md`.
+- Reconcile and record what was learned, the step no change skips: `docs/process/learned.md`.
 - Findings about andon itself: `docs/knowledge/`. Decisions: `docs/adr/`.
 - The workflow graph as data: `internal/tracker/graph.go`.
 - Role lanes as data: `internal/branch/branch.go`.

@@ -1,4 +1,4 @@
-# Reconcile and compound
+# Reconcile and record what was learned
 
 Every change ends here. `adn branch` fails a branch that changes code and
 skips it.
@@ -36,5 +36,5 @@ goes into the spec as an item with a test, so it stays proven.
 
 ## 5. Declare
 
-Add a trailer to the branch: `Compound: <path>`, `Compound: <spec ID>` for a
-rule written into the spec and proven by a test, or `Compound: none — <reason>`.
+Add a trailer to the branch: `Learned: <path>`, `Learned: <spec ID>` for a
+rule written into the spec and proven by a test, or `Learned: none — <reason>`.

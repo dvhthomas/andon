@@ -33,7 +33,7 @@ func featureBranch(t *testing.T, name, devMsg string) {
 	mustGit(t, ".", "switch", "-q", "-c", name, "main")
 	commitMsg(t, "test\n\nRole: tester", map[string]string{name + "_test.go": "package x\n"})
 	if devMsg == "" {
-		devMsg = "fix\n\nSpec: none - a lab change with no new behaviour\nCompound: none - nothing new was learned here\nRole: developer"
+		devMsg = "fix\n\nSpec: none - a lab change with no new behaviour\nLearned: none - nothing new was learned here\nRole: developer"
 	}
 	commitMsg(t, devMsg, map[string]string{"impl.go": "package x\n\n// fixed by " + name + "\n"})
 }
@@ -179,7 +179,7 @@ func TestVerifyRunsTheGateOnlyOnABranchThatKeepsTheRules(t *testing.T) {
 	if err == nil {
 		t.Fatalf("verify passed a branch with no spec decision or Compound line:\n%s", out)
 	}
-	for _, want := range []string{"changes code but no spec", "no `Compound:` trailer"} {
+	for _, want := range []string{"changes code but no spec", "no `Learned:` line"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("verify output lacks %q:\n%s", want, out)
 		}
@@ -419,7 +419,7 @@ func TestABranchMayNameTheSpecItemItsLessonBecame(t *testing.T) {
 			spec, _ := os.ReadFile("SPEC.md")
 			commitMsg(t, "spec\n\nRole: pm", map[string]string{"SPEC.md": string(spec) + "\n### B-LAB-01 A rule a return taught\nThe lab does the thing.\n"})
 			commitMsg(t, "test\n\nRole: developer", map[string]string{"lab_test.go": tc.test})
-			commitMsg(t, "fix\n\nCompound: B-LAB-01\nRole: developer", map[string]string{"impl.go": "package x\n\n// fixed\n"})
+			commitMsg(t, "fix\n\nLearned: B-LAB-01\nRole: developer", map[string]string{"impl.go": "package x\n\n// fixed\n"})
 			err := run([]string{"branch"})
 			if tc.ok && err != nil {
 				t.Fatalf("a proven spec item the branch wrote should be accepted as its lesson: %v", err)

@@ -40,9 +40,9 @@ func Guarded(path string) bool {
 // confirms, at a terminal, a commit that changes guarded files.
 const ConfirmedTrailer = "Person-Confirmed"
 
-// compoundHomes are written by any agent role: recording a lesson is
+// lessonHomes are written by any agent role: recording a lesson is
 // everyone's job.
-var compoundHomes = []string{"docs/knowledge/**", "docs/ops/**"}
+var lessonHomes = []string{"docs/knowledge/**", "docs/ops/**"}
 
 // Lanes returns what each agent role may write in a repo: the roles in its
 // settings, or the built-in roles with the repo's overrides applied.
@@ -64,15 +64,15 @@ func BuiltinLanes(cfg config.Config) map[string]config.Lane {
 	specLane := []string{cfg.Spec, "specs/*/spec.md", "specs/*/checklists/**", ".specify/memory/**", "**/AGENTS.md", "AGENTS.md"}
 	planLane := []string{"specs/*/plan.md", "specs/*/tasks.md", "specs/*/research.md", "specs/*/data-model.md", "specs/*/quickstart.md", "specs/*/contracts/**", cfg.Decisions + "/**"}
 	lanes := map[string]config.Lane{
-		"pm":        {Write: append(specLane, compoundHomes...)},
-		"architect": {Write: append(planLane, compoundHomes...)},
+		"pm":        {Write: append(specLane, lessonHomes...)},
+		"architect": {Write: append(planLane, lessonHomes...)},
 		"developer": {Write: []string{"**"}, NeverWrite: append(append([]string{}, specLane...), ".specify/**")},
 		// The tester writes tests and the fixtures they need, in any language,
 		// so its lane is not limited by file names. A tester who also writes
 		// the code is caught by the red check: its tests then pass without
 		// the developer's commits.
 		"tester":   {Write: []string{"**"}, NeverWrite: append([]string{}, specLane...)},
-		"reviewer": {Write: compoundHomes},
+		"reviewer": {Write: lessonHomes},
 	}
 	maps.Copy(lanes, cfg.Lanes)
 	return lanes
@@ -129,11 +129,11 @@ func Check(cfg config.Config, commits []Commit, headFiles []string, spec SpecAtH
 	var out []check.Problem
 	out = append(out, roleScope(cfg, commits)...)
 	out = append(out, specDecision(cfg, commits)...)
-	out = append(out, compoundDeclared(cfg, commits, headFiles, spec)...)
+	out = append(out, learnedDeclared(cfg, commits, headFiles, spec)...)
 	return out
 }
 
-// specItem matches a spec item ID, which a Compound line may name instead
+// specItem matches a spec item ID, which a Learned line may name instead
 // of a path.
 var specItem = regexp.MustCompile(`^[BIJ]-[A-Z0-9]+-\d{2}$`)
 
@@ -155,12 +155,18 @@ func SpecRatchet(cfg config.Config, uncitedAtBase, uncitedAtHead []string) []che
 	return out
 }
 
-// CompoundNoneOnly reports whether the branch declared `Compound: none` and
+// lessons are a commit's `Learned:` lines, and its `Compound:` lines, the
+// name older commits use.
+func lessons(c Commit) []string {
+	return append(append([]string{}, c.Trailers["Learned"]...), c.Trailers["Compound"]...)
+}
+
+// LearnedNoneOnly reports whether the branch declared `Learned: none` and
 // named no record.
-func CompoundNoneOnly(commits []Commit) bool {
+func LearnedNoneOnly(commits []Commit) bool {
 	none, named := false, false
 	for _, c := range commits {
-		for _, v := range c.Trailers["Compound"] {
+		for _, v := range lessons(c) {
 			if strings.HasPrefix(v, "none") {
 				none = true
 			} else {
@@ -240,11 +246,11 @@ func specDecision(cfg config.Config, commits []Commit) []check.Problem {
 	return []check.Problem{{Rule: "spec", Path: "branch", Msg: "changes code but no spec; edit " + cfg.Spec + " or add a `Spec: none — <reason>` trailer"}}
 }
 
-// compoundDeclared: a branch that changes code says what it taught:
-// `Compound: <path>` naming a record it added or changed, `Compound: <ID>`
+// learnedDeclared: a branch that changes code says what it taught:
+// `Learned: <path>` naming a record it added or changed, `Learned: <ID>`
 // naming a spec item it wrote and a test proves (a lesson that is a rule of
-// the product), or `Compound: none — <reason>`.
-func compoundDeclared(cfg config.Config, commits []Commit, headFiles []string, spec SpecAtHead) []check.Problem {
+// the product), or `Learned: none — <reason>`.
+func learnedDeclared(cfg config.Config, commits []Commit, headFiles []string, spec SpecAtHead) []check.Problem {
 	if !touches(cfg, commits, config.Code) {
 		return nil
 	}
@@ -261,34 +267,34 @@ func compoundDeclared(cfg config.Config, commits []Commit, headFiles []string, s
 	var out []check.Problem
 	declared := false
 	for _, c := range commits {
-		for _, v := range c.Trailers["Compound"] {
+		for _, v := range lessons(c) {
 			declared = true
 			if reasoned([]string{v}) {
 				continue
 			}
 			switch {
 			case specItem.MatchString(v):
-				if msg := specCompound(cfg, v, changed, spec); msg != "" {
-					out = append(out, check.Problem{Rule: "compound", Path: c.Hash[:7], Msg: msg})
+				if msg := specLearned(cfg, v, changed, spec); msg != "" {
+					out = append(out, check.Problem{Rule: "learned", Path: c.Hash[:7], Msg: msg})
 				}
 			case strings.HasPrefix(v, "none"):
-				out = append(out, check.Problem{Rule: "compound", Path: c.Hash[:7], Msg: "`Compound: none` needs a reason of at least three words"})
+				out = append(out, check.Problem{Rule: "learned", Path: c.Hash[:7], Msg: "`Learned: none` needs a reason of at least three words"})
 			case !head[v]:
-				out = append(out, check.Problem{Rule: "compound", Path: c.Hash[:7], Msg: v + " does not exist"})
+				out = append(out, check.Problem{Rule: "learned", Path: c.Hash[:7], Msg: v + " does not exist"})
 			case !changed[v]:
-				out = append(out, check.Problem{Rule: "compound", Path: c.Hash[:7], Msg: v + " was not added or changed by this branch"})
+				out = append(out, check.Problem{Rule: "learned", Path: c.Hash[:7], Msg: v + " was not added or changed by this branch"})
 			}
 		}
 	}
 	if !declared {
-		out = append(out, check.Problem{Rule: "compound", Path: "branch", Msg: "no `Compound:` trailer; name the note, decision or runbook this change added, the spec item it wrote when the lesson is a rule (`Compound: B-...`, proven by a test), or `Compound: none — <reason>`, in a commit message's last paragraph together with its `Role:` line (a Compound line in any other paragraph is not read)"})
+		out = append(out, check.Problem{Rule: "learned", Path: "branch", Msg: "no `Learned:` line; name the note, decision or runbook this change added, the spec item it wrote when the lesson is a rule (`Learned: B-...`, proven by a test), or `Learned: none — <reason>`, in a commit message's last paragraph together with its `Role:` line (a Learned line in any other paragraph is not read)"})
 	}
 	return out
 }
 
-// specCompound checks a Compound line naming a spec item: the lesson was
+// specLearned checks a Learned line naming a spec item: the lesson was
 // written into the spec by this branch, and a test proves it.
-func specCompound(cfg config.Config, id string, changed map[string]bool, spec SpecAtHead) string {
+func specLearned(cfg config.Config, id string, changed map[string]bool, spec SpecAtHead) string {
 	switch {
 	case !slices.Contains(spec.IDs, id):
 		return id + " is not an item of " + cfg.Spec

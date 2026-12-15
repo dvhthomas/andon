@@ -209,7 +209,7 @@ Next:
      message's last paragraph needs the line  Role: person  and the hook asks
      you to type yes, because these are andon's settings. An agent
      cannot make this commit. Commit only what init wrote: a commit that
-     also changes code needs a Compound: line too (adn guide explains it).
+     also changes code needs a Learned: line too (adn guide explains it).
   3. Run adn check, then adn gate. adn guide explains the rest.`)
 	return nil
 }
@@ -1283,7 +1283,7 @@ func branchChecks(is tracker.Issue, checks []string) error {
 			}
 			return fmt.Errorf("`adn branch` has %d problem(s)", len(problems))
 		}
-		if err := tracker.CompoundNoneRefused(is, branch.CompoundNoneOnly(st.commits)); err != nil {
+		if err := tracker.LearnedNoneRefused(is, branch.LearnedNoneOnly(st.commits)); err != nil {
 			return err
 		}
 	}
