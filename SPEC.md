@@ -380,9 +380,10 @@ arguments or a harness's tool call as JSON on stdin, and allows everything
 outside an andon repo.
 
 ### B-VERSION-01 The binary says which version it is
-`andon version`, `--version` and `-v` print the release version and
-commit, or, for a build from source, the module version or the commit it
-was built from. The guide names the version that printed it.
+`andon version` and `--version` print the version as its tag is written
+(v1.2.3), the same whether the binary came from a release or from
+`go install ...@v1.2.3`; a release also names its commit. A build from a
+checkout prints the commit it was built from. The guide names the version that printed it.
 
 ## Invariants
 
@@ -419,6 +420,11 @@ with nothing new staged (git does not tell the hook it is an amend).
 Each command starts the same number of git processes however many files and
 commits the repo has: git lists and searches the tree in one call, and reads
 a branch's commits in one call, rather than andon opening files or commits one by one.
+
+### I-FAST-02 Listing GitHub issues does not grow with the repo's history
+Listing a GitHub tracker's issues takes the same few gh calls however many
+issues and pull requests the repo has, plus the reads of andon's own issues:
+it never looks up the repo's other issues one by one.
 
 ### I-GATE-01 Gate evidence proves exactly one tree
 The gate refuses an uncommitted working tree. Evidence for an older tree, or a

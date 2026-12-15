@@ -572,3 +572,14 @@ func TestInitSaysWhenAWorktreeOverridesItsHooks(t *testing.T) {
 		t.Errorf("init should say the hooks are not active and how to fix it:\n%s", out)
 	}
 }
+
+// spec: B-TRACK-04
+func TestAnEmptyTrackerSaysSoAndWhereItLooked(t *testing.T) {
+	labRepo(t)
+	dir := t.TempDir()
+	t.Setenv("ANDON_TRACKER", dir)
+	out := captureStdout(t, func() error { return run([]string{"issue", "list"}) })
+	if !strings.Contains(out, "no issues") || !strings.Contains(out, dir) || !strings.Contains(out, "andon issue new") {
+		t.Errorf("an empty tracker should say it is empty, where it looked, and how to file one; got %q", out)
+	}
+}

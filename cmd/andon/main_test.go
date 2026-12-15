@@ -750,7 +750,8 @@ func TestTheVersionNamesWhatIsRunning(t *testing.T) {
 		info            *debug.BuildInfo
 		want            string
 	}{
-		{"1.2.3", "a1b2c3d", nil, "1.2.3 (a1b2c3d)"},
+		{"v1.2.3", "a1b2c3d", nil, "v1.2.3 (a1b2c3d)"},
+		{"1.2.3", "a1b2c3d", nil, "v1.2.3 (a1b2c3d)"}, // the same text as go install's
 		{"dev", "", checkout, "dev (49f7088, modified)"},
 		{"dev", "", installed, "v1.2.3"},
 		{"dev", "", nil, "dev"},

@@ -22,6 +22,8 @@ type fakeGH struct {
 	// lag is how many of the newest issues GitHub's listings do not show
 	// yet. Fetching an issue by number sees it at once, as GitHub does.
 	lag int
+	// calls counts every gh call, to show a listing's cost.
+	calls int
 }
 
 type fakeIssue struct {
@@ -32,6 +34,7 @@ type fakeIssue struct {
 	timeline  []map[string]string
 	blockedBy []string
 	parent    string
+	pr        bool // a pull request, which shares the numbering
 }
 
 type fakeComment struct {
@@ -94,6 +97,7 @@ func lines(vs ...any) []byte {
 }
 
 func (f *fakeGH) Run(stdin []byte, args ...string) ([]byte, error) {
+	f.calls++
 	if slices.Contains(args, "--repo") && flag(args, "--repo")[0] != "lab/issues" {
 		f.t.Fatalf("wrong repo in %v", args)
 	}
@@ -139,6 +143,14 @@ func (f *fakeGH) Run(stdin []byte, args ...string) ([]byte, error) {
 			if slices.Contains(f.issues[n].labels, "andon") {
 				out = append(out, n)
 			}
+		}
+		return lines(out...), nil
+	case args[0] == "api" && strings.HasPrefix(args[1], "repos/lab/issues/issues?"):
+		// The newest issues and pull requests, newest first, as listed.
+		var out []any
+		for n := f.next - 1 - f.lag; n >= 1 && len(out) < 20; n-- {
+			is := f.issues[n]
+			out = append(out, map[string]any{"n": n, "labels": is.labels, "pr": is.pr})
 		}
 		return lines(out...), nil
 	case args[0] == "api":
@@ -239,6 +251,34 @@ func TestADoneIssueIsClosed(t *testing.T) {
 	}
 	if !f.issues[1].closed {
 		t.Fatal("a done issue is still open")
+	}
+}
+
+// spec: I-FAST-02
+func TestListingCostsTheSameHoweverManyIssuesTheRepoHas(t *testing.T) {
+	gh, f := ghStore(t)
+	for range 200 { // the repo's own issues and pull requests, not andon's
+		f.issues[f.next] = &fakeIssue{title: "someone else's", pr: f.next%2 == 0}
+		f.next++
+	}
+	f.calls = 0
+	all, err := gh.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 0 || f.calls > 3 {
+		t.Fatalf("a repo with no andon issues: listed %d in %d gh calls, want 0 in at most 3", len(all), f.calls)
+	}
+	if _, err := gh.Create(func(int) Issue { return Issue{Title: "ours", Type: "task", State: "proposed"} }); err != nil {
+		t.Fatal(err)
+	}
+	f.lag = 1
+	f.calls = 0
+	if all, err = gh.All(); err != nil || len(all) != 1 || all[0].Title != "ours" {
+		t.Fatalf("an andon issue just filed among 200 others: %+v, %v", all, err)
+	}
+	if f.calls > 3+2 { // the listing, plus the issue's record and history
+		t.Errorf("listing one issue took %d gh calls", f.calls)
 	}
 }
 

@@ -40,7 +40,7 @@ shows IDs and titles, never values).
 ```text
 gh release download vX.Y.Z -R dvhthomas/andon -p 'andon_X.Y.Z_darwin_arm64.tar.gz' -p checksums.txt
 shasum -a 256 -c checksums.txt --ignore-missing
-tar xzf andon_X.Y.Z_darwin_arm64.tar.gz && ./andon version   # andon X.Y.Z (<commit>)
+tar xzf andon_X.Y.Z_darwin_arm64.tar.gz && ./andon version   # andon vX.Y.Z (<commit>); go install ...@vX.Y.Z prints andon vX.Y.Z
 ```
 
 `go install github.com/dvhthomas/andon/cmd/andon@vX.Y.Z` works as soon as

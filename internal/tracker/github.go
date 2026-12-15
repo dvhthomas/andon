@@ -82,10 +82,11 @@ func (g GitHub) All() ([]Issue, error) {
 		}
 		nums = append(nums, n)
 	}
-	// GitHub's listings lag a new issue by seconds; a lookup by number does
-	// not. Numbers are sequential, so look past the newest listed until one
-	// does not exist yet.
-	recent, err := g.unlisted(slices.Max(append(nums, 0)) + 1)
+	// GitHub's label listing lags a new issue by seconds. The newest issues
+	// of any kind show a just-filed one, and a lookup by number above the
+	// newest of those sees one that is newer still. Neither depends on how
+	// many issues the repo has.
+	recent, err := g.recent(nums)
 	if err != nil {
 		return nil, err
 	}
@@ -99,6 +100,46 @@ func (g GitHub) All() ([]Issue, error) {
 	}
 	slices.SortFunc(all, func(a, b Issue) int { return a.ID - b.ID })
 	return all, nil
+}
+
+// recentWindow is how many of the repo's newest issues and pull requests
+// are checked for an andon issue the label listing does not show yet: far
+// more than are filed in the seconds a listing lags.
+const recentWindow = 20
+
+// recent returns the andon issues among the repo's newest that listed does
+// not have, then those numbered above the newest, up to the first number
+// GitHub has not used yet.
+func (g GitHub) recent(listed []int) ([]int, error) {
+	raw, err := g.Run(nil, "api", fmt.Sprintf("repos/%s/issues?state=all&sort=created&direction=desc&per_page=%d", g.Repo, recentWindow),
+		"--jq", `.[] | {n: .number, labels: [.labels[].name], pr: (.pull_request != null)}`)
+	if err != nil {
+		return nil, fmt.Errorf("gh api newest issues: %w: %s", err, bytes.TrimSpace(raw))
+	}
+	var out []int
+	newest := slices.Max(append(slices.Clone(listed), 0))
+	for line := range bytes.Lines(raw) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var meta struct {
+			N      int
+			Labels []string
+			PR     bool
+		}
+		if err := json.Unmarshal(line, &meta); err != nil {
+			return nil, fmt.Errorf("newest issues: %w", err)
+		}
+		newest = max(newest, meta.N)
+		if !meta.PR && slices.Contains(meta.Labels, baseLabel) && !slices.Contains(listed, meta.N) {
+			out = append(out, meta.N)
+		}
+	}
+	above, err := g.unlisted(newest + 1)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, above...), nil
 }
 
 // unlisted returns the andon issues numbered from n up to the first number

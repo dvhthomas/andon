@@ -1159,6 +1159,10 @@ func issueList(s tracker.Backend, _ []string) error {
 	for _, is := range all {
 		printIssue(is, false)
 	}
+	if err == nil && len(all) == 0 {
+		where, from, _ := trackerWhere()
+		fmt.Printf("no issues yet in %s (the tracker, from %s); file one with `andon issue new`\n", where, from)
+	}
 	return err
 }
 
@@ -2006,6 +2010,10 @@ func buildInfo() *debug.BuildInfo {
 // the checkout had uncommitted changes; "dev" when nothing is known.
 func versionString(version, commit string, info *debug.BuildInfo) string {
 	if version != "dev" {
+		// Written as the tag is, the way go install reports it too.
+		if !strings.HasPrefix(version, "v") {
+			version = "v" + version
+		}
 		if commit == "" {
 			return version
 		}
