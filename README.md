@@ -1,7 +1,7 @@
 # andon
 
 Named for the andon cord on a factory line: when something is wrong, the
-line stops and a person decides. The command is `adn`.
+line stops and a person decides. The command is `andon`.
 
 A command-line tool that runs software work through role agents (PM,
 architect, developer, tester, reviewer) and a person, and enforces the
@@ -16,13 +16,13 @@ live in the repo and in this binary, not in one agent's settings.
   skipped once is still found.
 - Lessons and decisions have a checked format, so they are found next time.
 
-Install: download `adn` from the
+Install: download `andon` from the
 [releases](https://github.com/dvhthomas/andon/releases), or
-`go install github.com/dvhthomas/andon/cmd/adn@latest`.
+`go install github.com/dvhthomas/andon/cmd/andon@latest`.
 
 Start here:
 
-- `adn guide`: the whole process, printed from the rules it enforces.
+- `andon guide`: the whole process, printed from the rules it enforces.
 - `docs/setup.md`: install, a new project, an existing project, several repos.
 - `SPEC.md`: what the tool must do; every item is proven by a test.
 

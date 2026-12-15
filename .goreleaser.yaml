@@ -9,9 +9,9 @@ before:
     - go mod tidy
 
 builds:
-  - id: adn
-    main: ./cmd/adn
-    binary: adn
+  - id: andon
+    main: ./cmd/andon
+    binary: andon
     env:
       - CGO_ENABLED=0
     goos: [darwin, linux, windows]

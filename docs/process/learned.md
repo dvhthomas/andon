@@ -1,11 +1,11 @@
 # Reconcile and record what was learned
 
-Every change ends here. `adn branch` fails a branch that changes code and
+Every change ends here. `andon branch` fails a branch that changes code and
 skips it.
 
 ## 1. Reconcile
 
-Run `adn check`. It fails if a doc names a file that is gone, a note
+Run `andon check`. It fails if a doc names a file that is gone, a note
 applies to nothing, a spec item has no test, or a nested `AGENTS.md` is not
 listed in the root one. Fix the doc, not the check.
 

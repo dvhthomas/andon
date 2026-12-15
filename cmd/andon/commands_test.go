@@ -48,7 +48,7 @@ func TestEveryCommandIsDocumentedWellEnoughForAnAgent(t *testing.T) {
 			for len(words) > 0 && strings.Contains(words[0], "=") {
 				words = words[1:] // VAR=value prefixes
 			}
-			if !strings.HasPrefix(strings.Join(words, " "), "adn "+c.Name) {
+			if !strings.HasPrefix(strings.Join(words, " "), "andon "+c.Name) {
 				t.Errorf("%s: example %q does not run this command", c.Name, e.Cmd)
 			}
 			for _, w := range words {
@@ -150,7 +150,7 @@ func TestHelpWorksForEveryCommandBothWays(t *testing.T) {
 	list := captureStdout(t, func() error { return run([]string{"help"}) })
 	for _, c := range commands() {
 		if !strings.Contains(list, c.Name) {
-			t.Errorf("`adn help` does not list %s", c.Name)
+			t.Errorf("`andon help` does not list %s", c.Name)
 		}
 		for _, args := range [][]string{
 			append(strings.Fields(c.Name), "--help"),
@@ -177,7 +177,7 @@ func TestAMistakeOnTheCommandLineSaysWhatWasExpected(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"gate", "--bogus"}, "adn gate --help"},
+		{[]string{"gate", "--bogus"}, "andon gate --help"},
 		{[]string{"gate", "--issue", "3"}, "--issue needs --as"},
 		{[]string{"check", "extra"}, "takes nothing after its name"},
 		{[]string{"issue", "show", "#x"}, "not an issue number"},
@@ -186,9 +186,9 @@ func TestAMistakeOnTheCommandLineSaysWhatWasExpected(t *testing.T) {
 		{[]string{"issue", "move", "3", "specifying", "--as", "pm", "--reason", "a b c", "--spec", "X-1"}, "at most one of"},
 		{[]string{"issue", "move", "3", "specifying", "--as", "pm", "--reason", "too", "many", "words"}, "quote a reason"},
 		{[]string{"issue", "new", "--as", "pm", "--blocked-by", "4,x", "title"}, "--blocked-by"},
-		{[]string{"nonsense"}, "no command `adn nonsense`"},
+		{[]string{"nonsense"}, "no command `andon nonsense`"},
 		{[]string{"issue", "move", "3", "design-review", "--as", "tester", "--evidence", "a.mp4", "--evidence", "b.md"}, "--evidence was given more than once"},
-		{[]string{"issue", "edit", "3"}, "`adn issue move`"},
+		{[]string{"issue", "edit", "3"}, "`andon issue move`"},
 	} {
 		got, code := say(t, tc.args...)
 		if code == exitOK || !strings.Contains(got, tc.want) {

@@ -1,15 +1,15 @@
 # Andon: how work gets done here
 
-`adn guide` prints this page. It is written for two readers: the person
+`andon guide` prints this page. It is written for two readers: the person
 who runs the project, and the AI coding agents (tools such as Claude Code,
 Codex or Antigravity) that do the work. The tables of rules are filled in
-from the `adn` program itself, so they always match the version you are
-running. This copy was printed by adn {{version}}.
+from the `andon` program itself, so they always match the version you are
+running. This copy was printed by andon {{version}}.
 
 ## What andon is
 
 Andon is a set of rules for building software with AI agents, plus a
-command-line program, `adn`, that enforces them. Work is split into small
+command-line program, `andon`, that enforces them. Work is split into small
 pieces, and each piece goes through fixed steps: written up, specified,
 planned, built, tested, reviewed, merged. An agent does each step while
 playing one job, such as tester or reviewer. An agent cannot skip a step, do
@@ -22,7 +22,7 @@ problem pulls it, the line stops, and a person comes to decide. Here an
 agent that cannot go on stops the work the same way and hands it to the
 person.
 
-Below, `adn <command>` means running one of the program's commands; the
+Below, `andon <command>` means running one of the program's commands; the
 full list is at the end of this page.
 
 ## The words this guide uses
@@ -48,7 +48,7 @@ each with an ID such as `B-EVAL-03` and an example. A feature can also have
 its own spec file under `specs/`. A test **proves** a spec item when it says
 so on a comment line of its own, such as `// spec: B-EVAL-03` or
 `# spec: B-EVAL-03` (the comment may start with `//`, `#`, `--` or `*`);
-`adn spec` lists which items are proven. In the spec, each item is a
+`andon spec` lists which items are proven. In the spec, each item is a
 heading line, such as `### B-EVAL-03 Totals include tax`.
 
 **Person.** The human in charge. Only the person approves specs, merges, and
@@ -106,7 +106,7 @@ states:
 {{states}}
 
 **Move.** Changing an issue from one state to another, with
-`adn issue move`. Only certain moves exist (the diagram below shows all
+`andon issue move`. Only certain moves exist (the diagram below shows all
 of them), and each one may be made only by a named role.
 
 **Evidence.** What a move must hand over: usually a file, such as test
@@ -124,7 +124,7 @@ instructions; and `.githooks`, the folder holding the commit hook. No agent
 changes any of them.
 
 **Gate.** The repo's checks that must all pass, such as formatting, lint and
-tests. They are listed in `andon.yaml`, and `adn gate` runs them. A **gate pass** is a recorded run of the gate on one exact committed
+tests. They are listed in `andon.yaml`, and `andon gate` runs them. A **gate pass** is a recorded run of the gate on one exact committed
 version of the code.
 
 **Build state.** The state where the code is written and gate passes are
@@ -154,17 +154,19 @@ commands (the gate, unless `andon.yaml` names others). They must exit with a
 failure there: a test that passes without the change proves nothing about it.
 Any language's test runner works, because only the exit status counts.
 
-**Tracker.** Where issues are kept. The variable `ANDON_TRACKER` names it:
-a folder path keeps them as files on this machine, and `github:OWNER/REPO`
-keeps them as that GitHub repo's Issues. Agents only ever change issues with
-`adn issue ...` commands, never by editing the tracker directly.
+**Tracker.** Where issues are kept: the `tracker` setting in `andon.yaml`.
+`github:OWNER/REPO` keeps them as that GitHub repo's Issues; a folder path
+keeps them as files on this machine; left out, they are files in
+`.git/andon/issues`, shared by every worktree of the clone. The variable
+`ANDON_TRACKER` overrides the setting for one shell. Agents only ever change issues with
+`andon issue ...` commands, never by editing the tracker directly.
 
-**Audit.** `adn audit` rechecks everything already recorded: that every
+**Audit.** `andon audit` rechecks everything already recorded: that every
 commit kept to its role's lane and added no passwords or keys, and that every
 issue's history is made of allowed moves with its evidence intact.
 
 **Brief.** The instructions for whoever acts next on an issue:
-`adn issue brief <N>`. It names the role, the folder and branch to work
+`andon issue brief <N>`. It names the role, the folder and branch to work
 in, the issue's history, and what that role must do.
 
 **Lesson**, **decision** and **runbook.** What the project has learned, kept
@@ -209,16 +211,16 @@ These run at every step, whoever is acting:
 
 ### You were given an issue number
 
-Run `adn issue brief <N>` before anything else, and follow it. It tells
+Run `andon issue brief <N>` before anything else, and follow it. It tells
 you your role, which folder and branch to work in, what has happened to the
 issue so far, and what your role must do. Work only there.
 
 ### You were not given an issue
 
-`adn issue ready` lists the open issues that are not blocked, grouped by
+`andon issue ready` lists the open issues that are not blocked, grouped by
 the role that acts next. Do not pick up work you were not given. To record
 new work, create an issue:
-`adn issue new --as <role> --type feature|bug|task <title>`. If an open
+`andon issue new --as <role> --type feature|bug|task <title>`. If an open
 issue already looks the same, andon says so; add to that one instead.
 
 ### What you may change
@@ -238,7 +240,7 @@ under `specs/`), and "never" lists exceptions to what comes before it.
 
 The table under "Every move and its guards", above, lists them all. The
 person can also pull any open issue aside to `needs-person`, giving a
-reason: `adn issue move N needs-person --as person --reason "..."`. Only
+reason: `andon issue move N needs-person --as person --reason "..."`. Only
 the person moves an issue out of `needs-person`.
 
 ### When to stop
@@ -246,7 +248,7 @@ the person moves an issue out of `needs-person`.
 - Each way of sending work back may be used {{returns}} times per issue. The
   next attempt sends the issue to `needs-person`.
 - The build state ({{build}}) allows {{passes}} gate passes, recorded with
-  `adn gate --issue <N> --as {{builder}} --out <file>`. A pass with
+  `andon gate --issue <N> --as {{builder}} --out <file>`. A pass with
   failures must have fewer than the pass before it; a pass with none is
   always accepted. A pass with no fewer failures, or one past the cap, is a
   **safety exit**: andon sends the issue to `needs-person` instead of
@@ -273,7 +275,7 @@ around a refusal. These are the checks that refuse moves most often:
 - **Entering merge-ready:** every commit kept to its lane, spec items proven
   before are still proven, the learned line is there, the branch includes the
   latest `main`, and no other open issue's branch changes the same files. If
-  the branch is only out of date with `main`, run `adn rebase`; if git
+  the branch is only out of date with `main`, run `andon rebase`; if git
   needs a decision to combine them, the work goes back to building.
 
 ### How to commit
@@ -293,11 +295,11 @@ once may not say none: a miss usually means the spec lacked a rule.
 
 ### What counts as proof
 
-- **The gate**: the checks in `andon.yaml`, run by `adn gate` once per
-  committed version of the code. It runs `adn check` (the repo still
+- **The gate**: the checks in `andon.yaml`, run by `andon gate` once per
+  committed version of the code. It runs `andon check` (the repo still
   matches its own description) and the password-and-key scan first.
 - **Proven spec items**: a test names the spec item it proves with a comment
-  line `spec: <ID>`. `adn spec` shows which items are proven.
+  line `spec: <ID>`. `andon spec` shows which items are proven.
 - **Evidence files**: saved by andon with their fingerprint, which the
   issue's history keeps.
 
@@ -311,14 +313,14 @@ from trying:
   `Role: person`, and the commit hook then asks for `yes` at a terminal.
   An agent's shell has no terminal, so the commit is refused; the person
   makes it in their own terminal. The confirmed commit gets a
-  `Person-Confirmed:` line, and `adn audit` (also run before every push)
+  `Person-Confirmed:` line, and `andon audit` (also run before every push)
   reports any person commit to these files without one: it skipped the
   hook, or was amended. Git does not tell the hook about an amend with
   nothing new staged, so it cannot ask; to change a settings commit, undo
   it with `git reset --soft HEAD^` and commit again.
 - **Before the edit, where the harness allows it.** Most agent harnesses can
   run a command before each tool call and block the call when the command
-  exits with status 2. Point that hook at `adn guard --json`: it reads
+  exits with status 2. Point that hook at `andon guard --json`: it reads
   the tool call as JSON on stdin and refuses edits to the person's files,
   commits that skip the git hooks (`--no-verify`), and, when the session's
   role is set in `ANDON_ROLE`, writes outside that role's lane. Its
@@ -332,7 +334,7 @@ For Claude Code, the hook goes in the repo's .claude/settings.json file:
     "PreToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
-        "hooks": [{"type": "command", "command": "adn guard --json"}]
+        "hooks": [{"type": "command", "command": "andon guard --json"}]
       }
     ]
   }
@@ -355,7 +357,7 @@ example:
 git merge --no-ff issue-12 -m "Merge issue 12" -m "Role: person"
 ```
 
-Then the person records it: `adn issue move 12 done --as person`. 
+Then the person records it: `andon issue move 12 done --as person`. 
 Andon does not check that the branch was merged before this move; the
 person's confirmation at the terminal is the record that it was.
 
@@ -363,13 +365,13 @@ person's confirmation at the terminal is the record that it was.
 
 Everything a repo can change is in its `andon.yaml` and its `andon/`
 folder. Both belong to the person: agents read them and never change them.
-`adn init` writes them with the built-in roles and workflow, so a new
+`andon init` writes them with the built-in roles and workflow, so a new
 repo starts with the defaults spelled out, ready to edit. A `andon.yaml`
 that leaves out `roles` or `workflow` gets the built-in ones, and the role
 instructions built into andon.
 
 A repo set up before `andon.yaml` existed has an andon.json instead,
-which still works. To move it over, run `adn init` again, giving the same
+which still works. To move it over, run `andon init` again, giving the same
 settings as flags (`--name`, `--gate`): it writes `andon.yaml` and the
 role files and leaves every existing file alone. Until andon.json is gone andon
 refuses to run, so no setting in it is silently ignored: copy any you still
@@ -387,10 +389,10 @@ roles:
     write: ["**/*_test.go", ".specify/bugs/**", "docs/knowledge/**", "docs/ops/**"]
 ```
 
-Edit that file. `adn issue brief` prints it, after the instructions
+Edit that file. `andon issue brief` prints it, after the instructions
 every role shares (`shared_instructions`, andon/roles/common.md after `init`), to
 whichever agent plays the role next. To see how your copies differ from the
-ones built into this version of andon, run `adn roles diff`.
+ones built into this version of andon, run `andon roles diff`.
 
 `write` lists the files the role may change, as patterns, and `never_write`
 lists exceptions. The commit hook enforces them.
@@ -477,26 +479,26 @@ and say which ones apply.
   with `status` accepted or superseded. Never edit an accepted decision to
   change it. Write a new one, and set `superseded_by` on the old one to point
   at it.
-- `adn context <paths>` lists the lessons about the files you are about
+- `andon context <paths>` lists the lessons about the files you are about
   to change. Each folder's README has the full format and an example.
 
 ## What runs whether or not anyone asks
 
 - **The commit hook**, on every commit: role lanes, and the password-and-key
   scan.
-- **The gate**, whenever `adn gate` runs (and it must run before building
+- **The gate**, whenever `andon gate` runs (and it must run before building
   and review can finish): the repo check, the password-and-key scan, then the
   repo's own checks.
 - **The red check**, when an issue leaves building and when it enters
   merge-ready.
-- **`adn audit`**, before every agent move (for that issue), and as part
-  of `adn verify`, which git runs before every push.
+- **`andon audit`**, before every agent move (for that issue), and as part
+  of `andon verify`, which git runs before every push.
 
 ## Every command
 
 Each command below is printed from the same table andon runs its
 commands from, so this list cannot fall behind the program. The same text,
-one command at a time, is what `adn <command> --help` prints. Words in
+one command at a time, is what `andon <command> --help` prints. Words in
 capitals, such as `N` or `FILE`, stand for a value you supply; square
 brackets mark what may be left out; `|` separates choices of which you give
 one.

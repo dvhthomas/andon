@@ -25,11 +25,11 @@ if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
   echo "release: tag $version already exists" >&2; exit 1
 fi
 
-go build -o bin/adn ./cmd/adn
-# The git hooks run adn too; use the one just built.
+go build -o bin/andon ./cmd/andon
+# The git hooks run andon too; use the one just built.
 PATH="$PWD/bin:$PATH"
 export PATH
-adn gate
+andon gate
 
 git tag -a "$version" -m "andon $version"
 git push origin main "$version"

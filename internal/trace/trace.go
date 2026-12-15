@@ -1,4 +1,4 @@
-// Package trace writes what adn is doing, for --verbose: each process it
+// Package trace writes what andon is doing, for --verbose: each process it
 // starts, in which folder, how long it took and how it ended. With no
 // writer set it does nothing, so normal output never changes.
 package trace
@@ -21,10 +21,10 @@ func To(w io.Writer) { out = w }
 // On reports whether the trace is being written.
 func On() bool { return out != nil }
 
-// Printf writes one line of the trace, prefixed "adn: ".
+// Printf writes one line of the trace, prefixed "andon: ".
 func Printf(format string, a ...any) {
 	if out != nil {
-		_, _ = fmt.Fprintf(out, "adn: "+format+"\n", a...)
+		_, _ = fmt.Fprintf(out, "andon: "+format+"\n", a...)
 	}
 }
 

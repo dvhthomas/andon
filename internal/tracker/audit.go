@@ -48,7 +48,7 @@ func Audit(is Issue, w Workflow) []string {
 					report(i, "build pass %d is past the cap of %d", passes, w.MaxPasses)
 				}
 			default:
-				report(i, "%s in %s records no move and is not a build pass or a adn check", e.Actor, e.From)
+				report(i, "%s in %s records no move and is not a build pass or a andon check", e.Actor, e.From)
 			}
 			state = e.To
 			continue

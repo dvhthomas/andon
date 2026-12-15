@@ -38,7 +38,7 @@ func usageErr(hint, format string, a ...any) error {
 
 // callErr is a wrong call to the command named: the hint points at its help.
 func callErr(name, format string, a ...any) error {
-	return usageErr(fmt.Sprintf("`adn %s --help` shows every flag and argument, with examples", name), format, a...)
+	return usageErr(fmt.Sprintf("`andon %s --help` shows every flag and argument, with examples", name), format, a...)
 }
 
 // withHint keeps err and adds what to do about it.
@@ -59,14 +59,14 @@ func errOut() io.Writer {
 	return stderr
 }
 
-// describe prints err the way adn reports every failure, one "adn:" line
+// describe prints err the way andon reports every failure, one "andon:" line
 // each, then the hints, and returns the exit status.
 func describe(w io.Writer, err error) int {
 	if err == nil {
 		return exitOK
 	}
 	for line := range strings.Lines(err.Error()) {
-		_, _ = fmt.Fprintln(w, "adn: "+strings.TrimRight(line, "\n"))
+		_, _ = fmt.Fprintln(w, "andon: "+strings.TrimRight(line, "\n"))
 	}
 	var hints []string
 	usage := false
@@ -124,24 +124,24 @@ func verboseFlag(args []string) (bool, []string) {
 // commands by spelling, or the commands that start with the first word.
 func noCommand(args []string) error {
 	typed := strings.Join(args, " ")
-	const hint = "`adn help` lists every command; `adn guide` explains how they fit together"
+	const hint = "`andon help` lists every command; `andon guide` explains how they fit together"
 	var family, near []string
 	for _, c := range commands() {
 		words := strings.Fields(c.Name)
 		if strings.HasPrefix(c.Name, args[0]+" ") {
-			family = append(family, "`adn "+c.Name+"`")
+			family = append(family, "`andon "+c.Name+"`")
 		}
 		if len(args) >= len(words) && nearly(strings.Join(args[:len(words)], " "), c.Name) {
-			near = append(near, "`adn "+c.Name+"`")
+			near = append(near, "`andon "+c.Name+"`")
 		}
 	}
 	switch {
 	case len(near) > 0:
-		return usageErr(hint, "no command `adn %s`; did you mean %s?", typed, strings.Join(near, " or "))
+		return usageErr(hint, "no command `andon %s`; did you mean %s?", typed, strings.Join(near, " or "))
 	case len(family) > 0:
-		return usageErr(hint, "no command `adn %s`; the %s commands are %s", typed, args[0], strings.Join(family, ", "))
+		return usageErr(hint, "no command `andon %s`; the %s commands are %s", typed, args[0], strings.Join(family, ", "))
 	}
-	return usageErr(hint, "no command `adn %s`", typed)
+	return usageErr(hint, "no command `andon %s`", typed)
 }
 
 // checkCall refuses a call the command table says is wrong, before the
@@ -152,7 +152,7 @@ func checkCall(c command, args []string) error {
 	if c.Flags != nil {
 		c.Flags(fs)
 	}
-	help := fmt.Sprintf("`adn %s --help` shows every flag and argument, with examples", c.Name)
+	help := fmt.Sprintf("`andon %s --help` shows every flag and argument, with examples", c.Name)
 	var positional []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -183,14 +183,14 @@ func checkCall(c command, args []string) error {
 		if c.Flags == nil {
 			what = "nothing after its name"
 		}
-		return usageErr(help+quoteHint(positional), "`adn %s` takes %s, but was given %s", c.Name, what, quoteAll(positional))
+		return usageErr(help+quoteHint(positional), "`andon %s` takes %s, but was given %s", c.Name, what, quoteAll(positional))
 	}
 	if need := requiredArgs(c); len(positional) < len(need) {
 		ex := ""
 		if len(c.Examples) > 0 {
 			ex = "; for example `" + c.Examples[0].Cmd + "`"
 		}
-		return usageErr(help, "`adn %s` needs %s: adn %s %s%s", c.Name, strings.Join(need, " "), c.Name, c.Synopsis, ex)
+		return usageErr(help, "`andon %s` needs %s: andon %s %s%s", c.Name, strings.Join(need, " "), c.Name, c.Synopsis, ex)
 	}
 	return nil
 }
@@ -205,7 +205,7 @@ func unknownFlag(c command, fs *flag.FlagSet, name, help string) error {
 		}
 	})
 	if len(near) > 0 {
-		return usageErr(help, "`adn %s` has no flag --%s; did you mean %s?", c.Name, name, strings.Join(near, " or "))
+		return usageErr(help, "`andon %s` has no flag --%s; did you mean %s?", c.Name, name, strings.Join(near, " or "))
 	}
 	var owners []string
 	for _, o := range commands() {
@@ -215,16 +215,16 @@ func unknownFlag(c command, fs *flag.FlagSet, name, help string) error {
 		ofs := flag.NewFlagSet(o.Name, flag.ContinueOnError)
 		o.Flags(ofs)
 		if ofs.Lookup(name) != nil {
-			owners = append(owners, "`adn "+o.Name+"`")
+			owners = append(owners, "`andon "+o.Name+"`")
 		}
 	}
 	if len(owners) > 0 {
-		return usageErr(help, "`adn %s` takes no flag --%s; --%s belongs to %s", c.Name, name, name, strings.Join(owners, ", "))
+		return usageErr(help, "`andon %s` takes no flag --%s; --%s belongs to %s", c.Name, name, name, strings.Join(owners, ", "))
 	}
 	if c.Flags == nil {
-		return usageErr(help, "`adn %s` takes no flags, but was given --%s", c.Name, name)
+		return usageErr(help, "`andon %s` takes no flags, but was given --%s", c.Name, name)
 	}
-	return usageErr(help, "`adn %s` has no flag --%s", c.Name, name)
+	return usageErr(help, "`andon %s` has no flag --%s", c.Name, name)
 }
 
 // requiredArgs are the arguments the synopsis shows outside brackets.
@@ -320,10 +320,10 @@ func atRepoTop(dir string) error {
 			if d == abs {
 				return nil
 			}
-			return usageErr("cd "+d+" and run the command again", "this is %s, a folder inside the repo; run adn from the repo's top folder, %s: andon's settings and checks are for the whole repo", abs, d)
+			return usageErr("cd "+d+" and run the command again", "this is %s, a folder inside the repo; run andon from the repo's top folder, %s: andon's settings and checks are for the whole repo", abs, d)
 		}
 		if filepath.Dir(d) == d {
-			return usageErr("run `git init`, commit what is here, then `adn init`", "%s is not in a git repo; andon checks work by its commits, so it needs one", abs)
+			return usageErr("run `git init`, commit what is here, then `andon init`", "%s is not in a git repo; andon checks work by its commits, so it needs one", abs)
 		}
 	}
 }

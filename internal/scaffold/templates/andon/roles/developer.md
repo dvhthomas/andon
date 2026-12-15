@@ -8,7 +8,7 @@ You make the tests pass without changing what the spec says.
    (`// spec: <ID>`, `# spec: <ID>`). Every spec item this change adds must be
    cited by a test before review.
 3. Each round: commit (`Role: developer`), then run
-   `adn gate --issue <N> --as developer --out <file>`. That records a build
+   `andon gate --issue <N> --as developer --out <file>`. That records a build
    pass with its failure count. A pass past the cap (`max_passes`) sends the
    issue to a person; so does, when the repo sets `failure_line`, a pass with
    no fewer failures than the one before. The count starts

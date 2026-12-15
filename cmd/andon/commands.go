@@ -8,13 +8,13 @@ import (
 	"strings"
 )
 
-// command is one thing `adn` does, with everything an agent or a person
+// command is one thing `andon` does, with everything an agent or a person
 // needs to use it correctly. The table below is the only place commands are
-// described: `adn help`, `adn <command> --help` and the guide are
+// described: `andon help`, `andon <command> --help` and the guide are
 // all printed from it, and run() dispatches from it, so a command cannot
 // exist without its documentation.
 type command struct {
-	Name     string // as typed after `adn`, e.g. "issue move"
+	Name     string // as typed after `andon`, e.g. "issue move"
 	Synopsis string // what follows the name, e.g. "N STATE --as ROLE [flags]"
 	Group    string
 	Summary  string // one line, for the command list
@@ -33,31 +33,33 @@ type example struct{ Cmd, Says string }
 const (
 	groupRepo   = "Setting up a repo"
 	groupChecks = "Checking work"
-	groupIssues = "Issues (need ANDON_TRACKER)"
+	groupIssues = "Issues (kept where andon.yaml's tracker says)"
 )
 
 // envDocs describes every environment variable andon or its hooks
 // read.
 var envDocs = []argDoc{
-	{"ANDON_TRACKER", "Where issues are kept. A directory path keeps each issue as a JSON file in it (the directory is created if missing). `github:OWNER/REPO` keeps them as GitHub Issues in that repository, through the `gh` command, which must be logged in. Required by every `issue` command and by `gate --issue`. When unset, `audit` and `verify` check commits only, not issues. Keep the directory outside the repo, or list it in .gitignore: the gate refuses to run while the repo has files not committed."},
-	{"ANDON_EVIDENCE", "The directory evidence files are copied into, each named by the hash of its contents, so a changed or lost file is noticed. Defaults to $ANDON_TRACKER/evidence for a directory tracker. Required for a GitHub tracker, which keeps no files. Like the tracker, keep it outside the repo or in .gitignore."},
-	{"ANDON_ROLE", "The role an agent session works as, for `adn guard`: set it in the harness's environment for that session, e.g. ANDON_ROLE=tester, so guard also refuses files outside that role's lane. Never set it to person."},
+	{"ANDON_TRACKER", "Overrides andon.yaml's `tracker` for this shell: where issues are kept. `github:OWNER/REPO` keeps them as GitHub Issues in that repository, through the `gh` command, which must be logged in; a folder path keeps each issue as a JSON file there (created if missing; keep it outside the repo). With neither set, issues are kept in .git/andon/issues, which every worktree of the clone shares and git never commits."},
+	{"ANDON_EVIDENCE", "The folder evidence files are copied into, each named by the hash of its contents, so a changed or lost file is noticed. By default .git/andon/evidence, shared by every worktree of the clone, or evidence/ in a tracker folder you named. Set it to a shared folder to audit from another machine."},
+	{"ANDON_ROLE", "The role an agent session works as, for `andon guard`: set it in the harness's environment for that session, e.g. ANDON_ROLE=tester, so guard also refuses files outside that role's lane. Never set it to person."},
 	{"ANDON_ACT_FOR_PERSON", "Only for testing andon itself with no person present: the reason, at least three words, that an agent is making a person's move. The move is recorded as made on the person's behalf, with this reason. Never set it in real work; a person's move normally needs the person at a terminal."},
 	{"ANDON_VERBOSE", "Set to 1 to have every command print, to stderr, what it does: where its settings came from, each process it starts (git, gh, the gate's commands) with its folder, time and outcome, and how long the command took. The same as giving -v or --verbose to any command. Normal output on stdout does not change, so it is safe in scripts and hooks."},
-	{"ANDON_BIN", "Read by the git hooks in .githooks, not by adn itself: the path to the adn binary when it is not on PATH."},
+	{"ANDON_BIN", "Read by the git hooks in .githooks, not by andon itself: the path to the andon binary when it is not on PATH."},
 }
 
 // Every flag's help names its value in backquotes, e.g. "`ROLE`", which
 // flag.UnquoteUsage turns into the placeholder shown after the flag.
 
 type initOpts struct {
-	name      string
-	gate, red list
-	yes       bool
+	name, main, tracker string
+	gate, red           list
+	yes                 bool
 }
 
 func (o *initOpts) define(fs *flag.FlagSet) {
-	fs.StringVar(&o.name, "name", "", "The repo's name, written to andon.yaml as `NAME`; by default the repo's folder name. Issues record it, so issues for different repos in one tracker can be told apart; use something short and stable, such as the repository's directory name.")
+	fs.StringVar(&o.main, "main", "", "The `BRANCH` finished work merges into. By default origin's default branch, else a main or master branch that exists; never the branch a worktree has checked out. Rebase, the red check and merge readiness all compare against it.")
+	fs.StringVar(&o.tracker, "tracker", "", "Where issues are kept, written to andon.yaml as `WHERE`: github:OWNER/REPO for that repository's GitHub Issues (gh must be logged in), a folder path for one JSON file per issue, or `local` for a folder in git's own directory (.git/andon/issues), shared by every worktree and never committed. By default github:OWNER/REPO when origin is on github.com, otherwise local.")
+	fs.StringVar(&o.name, "name", "", "The repo's name, written to andon.yaml as `NAME`; by default the name of the repository origin points at, else the main checkout's folder (never a worktree's folder). Issues record it, so issues for different repos in one tracker can be told apart; use something short and stable, such as the repository's directory name.")
 	fs.Var(&o.gate, "gate", "May be given more than once; replaces the gate init works out. One `COMMAND` the gate runs, through the shell, from the repo's root; the gate passes only if every command exits 0, run in the order given. Quote it, e.g. --gate 'go test ./...'. Typically formatting, lint and tests.")
 	fs.Var(&o.red, "red", "May be given more than once; replaces the red command init works out. One `COMMAND` the red check runs to show the branch's tests fail without its code: the files the tester committed are laid over the code from before the change, and the commands must exit with a failure. Give it when the gate also lints or formats, e.g. --red 'go test ./...'; without it, the red check runs the gate.")
 	fs.BoolVar(&o.yes, "yes", false, "Accept the settings init works out, and make every offered change to files the repo already had (AGENTS.md, CLAUDE.md, GEMINI.md), without asking. Without it, init asks at the terminal; with no terminal it writes nothing. A change to an existing file you decline is printed so you can make it yourself.")
@@ -109,8 +111,8 @@ type moveOpts struct {
 }
 
 func (o *moveOpts) define(fs *flag.FlagSet) {
-	fs.StringVar(&o.as, "as", "", "Required. The `ROLE` making the move. It must be the role whose turn it is in the issue's current state, which `adn issue show N` prints after `next:`. A move as person needs the person at a terminal to confirm it.")
-	fs.StringVar(&o.evidence, "evidence", "", "A non-empty `FILE` handed over as proof, such as test output, a spec, or the --out file of `adn gate`. It is copied into the evidence store under its hash. A move takes one file: to hand over several, such as a video and its test output, put them in one archive (tar -czf proof.tgz video.mp4 out.txt). Andon checks only that the file is not empty, not what it holds. Give at most one of --evidence, --reason and --spec.")
+	fs.StringVar(&o.as, "as", "", "Required. The `ROLE` making the move. It must be the role whose turn it is in the issue's current state, which `andon issue show N` prints after `next:`. A move as person needs the person at a terminal to confirm it.")
+	fs.StringVar(&o.evidence, "evidence", "", "A non-empty `FILE` handed over as proof, such as test output, a spec, or the --out file of `andon gate`. It is copied into the evidence store under its hash. A move takes one file: to hand over several, such as a video and its test output, put them in one archive (tar -czf proof.tgz video.mp4 out.txt). Andon checks only that the file is not empty, not what it holds. Give at most one of --evidence, --reason and --spec.")
 	fs.StringVar(&o.reason, "reason", "", "A written reason (`TEXT`) of at least three words, in quotes so the shell passes it as one argument, for a move whose evidence is a reason: sending work back to specifying, pulling an issue to needs-person, or explaining a plan. Give at most one of --evidence, --reason and --spec.")
 	fs.StringVar(&o.spec, "spec", "", "A spec item `ID`, such as B-LOGIN-02, that is in the repo's committed standing spec. Used by the pm to say which spec item a reproduced bug breaks. Run from inside the issue's repo. Give at most one of --evidence, --reason and --spec.")
 	fs.StringVar(&o.spinOff, "spin-off", "", "After the move, also file a new feature issue with this `TITLE`, for work found along the way that this issue should not grow to include. The new issue's parent is this one, and it starts where a new feature starts.")
@@ -133,10 +135,10 @@ func commands() []command {
 				"A file that already exists is never overwritten; it is listed as kept. In a repo with commits, andon adopts the current commit: earlier history is not judged. The branch you are on becomes the main branch work merges into. If AGENTS.md, CLAUDE.md or GEMINI.md already exist, init offers the one change each needs so agents find andon, and asks first unless --yes is given.",
 			Flags: func(fs *flag.FlagSet) { (&initOpts{}).define(fs) },
 			Examples: []example{
-				{"adn init", "show the settings worked out from the repo, and write them after a yes"},
-				{"adn init --gate 'make ci'", "the same, but with this gate instead of the one found"},
-				{"adn init --name shop --gate 'go vet ./...' --gate 'go test ./...' --red 'go test ./...'", "give every setting; nothing is worked out or asked"},
-				{"adn init --yes", "accept the settings worked out, and the offered edits to existing files, without asking"},
+				{"andon init", "show the settings worked out from the repo, and write them after a yes"},
+				{"andon init --gate 'make ci'", "the same, but with this gate instead of the one found"},
+				{"andon init --name shop --gate 'go vet ./...' --gate 'go test ./...' --red 'go test ./...'", "give every setting; nothing is worked out or asked"},
+				{"andon init --yes", "accept the settings worked out, and the offered edits to existing files, without asking"},
 			},
 			Run: cmdInit,
 		},
@@ -145,7 +147,7 @@ func commands() []command {
 			Summary: "how this repo's role instructions differ from the built-in ones",
 			About: "For each role file built into this version of andon (the shared instructions and the five roles), says whether the repo's copy is the same, missing, or different, and prints the difference (- built-in, + this repo). Roles the repo added are listed too.\n\n" +
 				"It changes nothing. Use it after upgrading andon, to see whether the built-in instructions changed in a way worth copying into your own files.",
-			Examples: []example{{"adn roles diff", "compare andon/roles/*.md with the built-in instructions"}},
+			Examples: []example{{"andon roles diff", "compare andon/roles/*.md with the built-in instructions"}},
 			Run:      cmdRoles,
 		},
 		{
@@ -153,14 +155,14 @@ func commands() []command {
 			Summary: "print the whole process, for agents and people",
 			About: "Prints the guide: what andon is, the words it uses, the workflow as a diagram and as a table of every move with its evidence and guards, what each role may change, how to change roles and the workflow, and every command.\n\n" +
 				"Run inside a repo, it describes that repo's own roles and workflow from its andon.yaml; elsewhere, the built-in ones. Start here if you are new.",
-			Examples: []example{{"adn guide > guide.md", "save the guide as Markdown to read"}},
+			Examples: []example{{"andon guide > guide.md", "save the guide as Markdown to read"}},
 			Run:      func([]string) error { return cmdGuide() },
 		},
 		{
 			Name: "version", Group: groupRepo,
 			Summary:  "the version this binary was released as",
-			About:    "Prints the release version and the commit it was built from. Use it to say which adn you ran when reporting a problem, or to check an upgrade took. A binary built with `go install` prints the module version it was installed at; one built with `go build` in a checkout prints `dev` with the commit, marked modified if the checkout had uncommitted changes. `adn --version` and `adn -v` do the same. The guide names this version too.",
-			Examples: []example{{"adn version", "e.g. adn 0.4.0 (a1b2c3d)"}},
+			About:    "Prints the release version and the commit it was built from. Use it to say which andon you ran when reporting a problem, or to check an upgrade took. A binary built with `go install` prints the module version it was installed at; one built with `go build` in a checkout prints `dev` with the commit, marked modified if the checkout had uncommitted changes. `andon --version` and `andon -v` do the same. The guide names this version too.",
+			Examples: []example{{"andon version", "e.g. andon 0.4.0 (a1b2c3d)"}},
 			Run:      func([]string) error { return cmdVersion() },
 		},
 		{
@@ -168,14 +170,14 @@ func commands() []command {
 			Summary: "the repo's description of itself is still true",
 			About: "Checks, without running any code, that what the repo says about itself holds: AGENTS.md exists and is within its size cap (agents_cap_bytes in andon.yaml), every nested AGENTS.md is listed in the root one, every repo path written in `code` in the docs exists (a path under one of the repo's top-level folders, one starting ./ or ../, or a bare file name found anywhere; import paths and the like are not paths), knowledge notes and decisions are well formed, and every spec item a test cites is in the spec.\n\n" +
 				"Prints each problem with its rule and place, and exits non-zero if there are any. The gate runs it too, so a doc that names a missing file fails the build like a failing test.",
-			Examples: []example{{"adn check", "e.g. references: docs/ops/run.md:4: `scripts/deploy.sh` does not exist"}},
+			Examples: []example{{"andon check", "e.g. references: docs/ops/run.md:4: `scripts/deploy.sh` does not exist"}},
 			Run:      func([]string) error { return cmdCheck() },
 		},
 		{
 			Name: "spec", Group: groupChecks,
 			Summary:  "which spec items are proven, and by which tests",
 			About:    "Lists every item in the standing spec (SPEC.md by default) as proven, with the test files that cite it in a `spec: <ID>` comment, or UNPROVEN. Reads the files in the working tree, including ones not yet committed. It reports; it does not fail on unproven items.",
-			Examples: []example{{"adn spec", "e.g. proven    B-LOGIN-01   internal/auth/login_test.go"}},
+			Examples: []example{{"andon spec", "e.g. proven    B-LOGIN-01   internal/auth/login_test.go"}},
 			Run:      func([]string) error { return cmdSpec() },
 		},
 		{
@@ -185,20 +187,20 @@ func commands() []command {
 			About: "Checks every commit on the current branch since --base: each names a known role in its `Role:` line and changes only files that role may change; spec items proven before the branch are still proven; and a branch that changes code has a `Learned:` line naming what it recorded for next time: a note, decision or runbook, or a spec item it wrote and a test proves (or `Learned: none` with a reason).\n\n" +
 				"Prints each problem and exits non-zero if there are any. The reviewer's move to merge-ready runs it.",
 			Flags:    func(fs *flag.FlagSet) { (&baseOpts{}).define(fs) },
-			Examples: []example{{"adn branch", "check the branch against where it left main"}, {"adn branch --base v1.2.0", "check every commit since the tag v1.2.0"}},
+			Examples: []example{{"andon branch", "check the branch against where it left main"}, {"andon branch --base v1.2.0", "check every commit since the tag v1.2.0"}},
 			Run:      cmdBranch,
 		},
 		{
 			Name: "gate", Group: groupChecks,
 			Synopsis: "[--out FILE] [--issue N --as ROLE]",
 			Summary:  "run the repo's gate once per committed tree; with --issue, record a gate pass",
-			About: "Runs `adn check`, a scan for passwords and keys, then each gate command in andon.yaml, on the committed code. Uncommitted changes are refused: commit first, so the result belongs to one exact version. A tree that already passed is not run again; the earlier pass is reused.\n\n" +
+			About: "Runs `andon check`, a scan for passwords and keys, then each gate command in andon.yaml, on the committed code. Uncommitted changes are refused: commit first, so the result belongs to one exact version. A tree that already passed is not run again; the earlier pass is reused.\n\n" +
 				"Exits non-zero if anything fails, printing the output. With --issue it also records the run as a gate pass on that issue, which the move out of the build state needs.",
 			Flags: func(fs *flag.FlagSet) { (&gateOpts{}).define(fs) },
 			Env:   []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
 			Examples: []example{
-				{"adn gate", "run the gate on the committed code"},
-				{"adn gate --issue 12 --as developer --out /tmp/gate-12.txt", "record a gate pass on #12, keeping the evidence for `issue move`"},
+				{"andon gate", "run the gate on the committed code"},
+				{"andon gate --issue 12 --as developer --out /tmp/gate-12.txt", "record a gate pass on #12, keeping the evidence for `issue move`"},
 			},
 			Run: cmdGate,
 		},
@@ -206,19 +208,19 @@ func commands() []command {
 			Name: "verify", Group: groupChecks,
 			Synopsis: "[--base REV]",
 			Summary:  "check + branch + audit, then the gate if those pass; what pre-push runs",
-			About:    "Runs `adn check`, `adn branch`, `adn audit` and, if check and branch passed, `adn gate`, and reports every failure together. The pre-push hook runs it, so a push that breaks a rule is refused before it leaves the machine.",
+			About:    "Runs `andon check`, `andon branch`, `andon audit` and, if check and branch passed, `andon gate`, and reports every failure together. The pre-push hook runs it, so a push that breaks a rule is refused before it leaves the machine.",
 			Flags:    func(fs *flag.FlagSet) { (&baseOpts{}).define(fs) },
 			Env:      []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
-			Examples: []example{{"adn verify", "everything, before pushing"}},
+			Examples: []example{{"andon verify", "everything, before pushing"}},
 			Run:      cmdVerify,
 		},
 		{
 			Name: "audit", Group: groupChecks,
 			Summary: "recheck every commit since adoption, and every issue's history and evidence",
-			About: "Rechecks every commit since the repo adopted andon against the commit rules (a role, files in its lane, no passwords or keys), which catches a commit made with the hook skipped. With ANDON_TRACKER set, it also replays every issue's history through its workflow and checks each evidence file still matches its hash, and, for GitHub, that no record was edited.\n\n" +
+			About: "Rechecks every commit since the repo adopted andon against the commit rules (a role, files in its lane, no passwords or keys), which catches a commit made with the hook skipped. It also replays every issue's history through its workflow and checks each evidence file still matches its hash, and, for GitHub, that no record was edited.\n\n" +
 				"Prints each finding and exits non-zero if there are any. An issue with a finding can only be moved by the person.",
 			Env:      []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
-			Examples: []example{{"adn audit", "everything"}, {"ANDON_TRACKER= adn audit", "commits only"}},
+			Examples: []example{{"andon audit", "every commit since adoption, and every issue in the tracker"}},
 			Run:      func([]string) error { return cmdAudit() },
 		},
 		{
@@ -227,7 +229,7 @@ func commands() []command {
 			Summary:  "what to read before changing PATH",
 			About:    "Lists what an agent should read before changing the given files, and why: the root AGENTS.md, any nested AGENTS.md in the folders above them, and the knowledge notes whose applies_to patterns match them. Everything else can stay unread.",
 			Args:     []argDoc{{"PATH", "One or more files or folders, relative to the repo's root, that you are about to change."}},
-			Examples: []example{{"adn context internal/auth/login.go", "e.g. docs/knowledge/session-cookies.md  applies_to internal/auth/**"}},
+			Examples: []example{{"andon context internal/auth/login.go", "e.g. docs/knowledge/session-cookies.md  applies_to internal/auth/**"}},
 			Run:      cmdContext,
 		},
 		{
@@ -235,7 +237,7 @@ func commands() []command {
 			Summary: "move the branch onto the latest main when git needs no decisions",
 			About: "Rebases the current branch onto the main branch, for when the reviewer's move needs the branch to include the latest main. If git reports any conflict, the rebase is undone and the branch left exactly as it was: resolving a conflict is a decision, so it goes back to whoever owns the work.\n\n" +
 				"Refused on the main branch itself. Run the gate again afterwards: the code is now a new version.",
-			Examples: []example{{"adn rebase", "then: adn gate --issue 12 --as developer --out /tmp/gate-12.txt"}},
+			Examples: []example{{"andon rebase", "then: andon gate --issue 12 --as developer --out /tmp/gate-12.txt"}},
 			Run:      func([]string) error { return cmdRebase() },
 		},
 		{
@@ -245,7 +247,7 @@ func commands() []command {
 			About:    "Refuses a commit whose message has no `Role:` line in its last paragraph naming a known role, that changes a file outside that role's lane, or that adds anything that looks like a password or key. A `Role: person` commit that changes andon's settings (andon.yaml, andon/**, .githooks/**) also needs the person to type yes at a terminal; the hook then adds a `Person-Confirmed:` line, which the audit looks for. Git runs it on every commit through the hook init installs; you do not normally run it yourself.",
 			Args:     []argDoc{{"FILE", "The file holding the commit message, as git passes it to the commit-msg hook."}},
 			Env:      []string{"ANDON_BIN"},
-			Examples: []example{{"adn hook commit-msg .git/COMMIT_EDITMSG", "check a message against the staged files"}},
+			Examples: []example{{"andon hook commit-msg .git/COMMIT_EDITMSG", "check a message against the staged files"}},
 			Run:      cmdHook,
 		},
 		{
@@ -253,14 +255,14 @@ func commands() []command {
 			Synopsis: "[--as ROLE] [--json] [PATH...]",
 			Summary:  "check an agent's edit before it happens, for a harness hook",
 			About: "Checks, before an agent's tool call runs, that it does not change the person's own files (andon.yaml, andon.json, andon/** and .githooks/**), does not write outside the agent's lane when its role is known, and does not commit or push without the repo's git hooks. It exits 0 when the call may go ahead, and 2 with the reason on stderr when it must not, the code most agent harnesses read as \"block this tool call\".\n\n" +
-				"Wire it into your agent harness as a hook that runs before every file edit and shell command, as `adn guard --json`; the guide's section on keeping agents out of the person's files shows how. Outside a git repo, or in a repo with no andon.yaml, it allows everything. It cannot see what a shell command writes; the commit hook catches that at commit time.",
+				"Wire it into your agent harness as a hook that runs before every file edit and shell command, as `andon guard --json`; the guide's section on keeping agents out of the person's files shows how. Outside a git repo, or in a repo with no andon.yaml, it allows everything. It cannot see what a shell command writes; the commit hook catches that at commit time.",
 			Args:  []argDoc{{"PATH", "A file the agent is about to write, relative to the current directory or absolute. Give several to check them all; leave them out with --json."}},
 			Flags: func(fs *flag.FlagSet) { (&guardOpts{}).define(fs) },
 			Env:   []string{"ANDON_ROLE"},
 			Examples: []example{
-				{"adn guard andon.yaml", "refused: the person's own file"},
-				{"adn guard --as tester src/app.go", "refused: outside the tester's lane"},
-				{"adn guard --json", "the harness pipes the tool call in"},
+				{"andon guard andon.yaml", "refused: the person's own file"},
+				{"andon guard --as tester src/app.go", "refused: outside the tester's lane"},
+				{"andon guard --json", "the harness pipes the tool call in"},
 			},
 			Run: cmdGuard,
 		},
@@ -274,8 +276,8 @@ func commands() []command {
 			Flags: func(fs *flag.FlagSet) { (&newOpts{}).define(fs) },
 			Env:   []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
 			Examples: []example{
-				{"adn issue new --as pm --type feature Export a document as PDF", "a feature, starting in proposed"},
-				{"adn issue new --as tester --type bug --blocked-by 4 Totals ignore discounts", "a bug that waits for #4"},
+				{"andon issue new --as pm --type feature Export a document as PDF", "a feature, starting in proposed"},
+				{"andon issue new --as tester --type bug --blocked-by 4 Totals ignore discounts", "a bug that waits for #4"},
 			},
 			Run: withStore(issueNew),
 		},
@@ -283,18 +285,18 @@ func commands() []command {
 			Name: "issue move", Group: groupIssues,
 			Synopsis: "N STATE --as ROLE [--evidence FILE | --reason TEXT | --spec ID] [--spin-off TITLE]",
 			Summary:  "move an issue to another state, handing over the evidence that move needs",
-			About: "Moves issue N from its current state to STATE. The move must be one the issue's workflow allows, made by the role whose turn it is, with the evidence that move needs; `adn guide` lists every move. Before an agent's move andon rechecks the issue's whole history; before some moves it also runs checks such as the red check. A refused move changes nothing and says why.\n\n" +
+			About: "Moves issue N from its current state to STATE. The move must be one the issue's workflow allows, made by the role whose turn it is, with the evidence that move needs; `andon guide` lists every move. Before an agent's move andon rechecks the issue's whole history; before some moves it also runs checks such as the red check. A refused move changes nothing and says why.\n\n" +
 				"Moving work backwards (rework) is capped per issue; past the cap the issue goes to needs-person. The person can move any issue to needs-person, and out of it to any state, with a reason.",
 			Args: []argDoc{
 				{"N", "The issue's number, e.g. 12. A leading # is accepted, so #12 works too."},
-				{"STATE", "The state to move to, e.g. verifying. `adn issue show N` prints the current state and whose turn it is; `adn guide` lists the moves out of each state."},
+				{"STATE", "The state to move to, e.g. verifying. `andon issue show N` prints the current state and whose turn it is; `andon guide` lists the moves out of each state."},
 			},
 			Flags: func(fs *flag.FlagSet) { (&moveOpts{}).define(fs) },
 			Env:   []string{"ANDON_TRACKER", "ANDON_EVIDENCE", "ANDON_ACT_FOR_PERSON"},
 			Examples: []example{
-				{"adn issue move 12 verifying --as developer --evidence /tmp/gate-12.txt", "hand the built code to the tester, with a gate pass"},
-				{"adn issue move 12 specifying --as tester --reason \"the spec does not say what happens offline\"", "send it back: the spec is wrong"},
-				{"adn issue move 15 approved --as pm --spec B-TOTALS-03", "the reproduced bug breaks spec item B-TOTALS-03"},
+				{"andon issue move 12 verifying --as developer --evidence /tmp/gate-12.txt", "hand the built code to the tester, with a gate pass"},
+				{"andon issue move 12 specifying --as tester --reason \"the spec does not say what happens offline\"", "send it back: the spec is wrong"},
+				{"andon issue move 15 approved --as pm --spec B-TOTALS-03", "the reproduced bug breaks spec item B-TOTALS-03"},
 			},
 			Run: withStore(issueMove),
 		},
@@ -308,8 +310,8 @@ func commands() []command {
 			Flags: func(fs *flag.FlagSet) { (&briefOpts{}).define(fs) },
 			Env:   []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
 			Examples: []example{
-				{"adn issue brief 12", "the brief for #12's next step"},
-				{"adn issue brief 12 --dir ../shop-issue-12", "the same, for an agent working in another checkout"},
+				{"andon issue brief 12", "the brief for #12's next step"},
+				{"andon issue brief 12 --dir ../shop-issue-12", "the same, for an agent working in another checkout"},
 			},
 			Run: withStore(issueBrief),
 		},
@@ -320,7 +322,7 @@ func commands() []command {
 			About:    "Prints the issue, whose turn it is next, its branch and parent, every move in its history with who made it and the evidence's hash, and how many times each kind of rework has been used.",
 			Args:     []argDoc{{"N", "The issue's number, e.g. 12. A leading # is accepted, so #12 works too."}},
 			Env:      []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
-			Examples: []example{{"adn issue show 12", "#12, in full"}},
+			Examples: []example{{"andon issue show 12", "#12, in full"}},
 			Run:      withStore(issueShow),
 		},
 		{
@@ -328,7 +330,7 @@ func commands() []command {
 			Summary:  "every issue, one line each",
 			About:    "Prints every issue in the tracker, one line each, done ones included: its number, state, title, type, repo and whose turn it is next. Use `issue ready` to see only what can be worked on now.",
 			Env:      []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
-			Examples: []example{{"adn issue list", "everything in the tracker"}},
+			Examples: []example{{"andon issue list", "everything in the tracker"}},
 			Run:      withStore(issueList),
 		},
 		{
@@ -336,7 +338,7 @@ func commands() []command {
 			Summary:  "the issues someone can act on now, grouped by whose turn it is",
 			About:    "Lists the open issues that are not blocked by an unfinished issue, grouped by the role whose turn it is. Use it to pick the next piece of work.",
 			Env:      []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
-			Examples: []example{{"adn issue ready", "e.g. developer: #12 [building] Export a document as PDF"}},
+			Examples: []example{{"andon issue ready", "e.g. developer: #12 [building] Export a document as PDF"}},
 			Run:      withStore(issueReady),
 		},
 	}
@@ -363,7 +365,7 @@ func parseFlags(name string, define func(*flag.FlagSet), args []string) (*flag.F
 	fs.SetOutput(io.Discard) // the error is returned, with a pointer to --help
 	define(fs)
 	if err := fs.Parse(args); err != nil {
-		return fs, usageErr(fmt.Sprintf("`adn %s --help` shows every flag, with examples", name), "%v", err)
+		return fs, usageErr(fmt.Sprintf("`andon %s --help` shows every flag, with examples", name), "%v", err)
 	}
 	return fs, onlyOnce(fs, name, args)
 }
@@ -438,7 +440,7 @@ func printHelp(w io.Writer, c command) error {
 func helpText(c command) string {
 	var b strings.Builder
 	w := &b
-	fmt.Fprintf(w, "adn %s %s\n\n", c.Name, c.Synopsis)
+	fmt.Fprintf(w, "andon %s %s\n\n", c.Name, c.Synopsis)
 	wrap(w, strings.ToUpper(c.Summary[:1])+c.Summary[1:]+".", "")
 	fmt.Fprintln(w)
 	wrap(w, c.About, "")
@@ -480,12 +482,12 @@ func helpText(c command) string {
 	return b.String()
 }
 
-// usageText is the command list: what `adn` and `adn help` print.
+// usageText is the command list: what `andon` and `andon help` print.
 func usageText() string {
 	var b strings.Builder
-	b.WriteString("adn: rules and checks for building software with AI agents\n\n")
-	b.WriteString("Start with `adn guide`: the whole process, for agents and people.\n")
-	b.WriteString("Every command explains itself: `adn COMMAND --help`, or `adn help COMMAND`.\n")
+	b.WriteString("andon: rules and checks for building software with AI agents\n\n")
+	b.WriteString("Start with `andon guide`: the whole process, for agents and people.\n")
+	b.WriteString("Every command explains itself: `andon COMMAND --help`, or `andon help COMMAND`.\n")
 	for _, g := range []string{groupRepo, groupChecks, groupIssues} {
 		fmt.Fprintf(&b, "\n%s:\n", g)
 		for _, c := range commands() {

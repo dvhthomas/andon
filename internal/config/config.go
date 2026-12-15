@@ -57,6 +57,10 @@ type Config struct {
 	Ignore []string `yaml:"ignore,omitempty"`
 	// Main is the branch work merges into.
 	Main string `yaml:"main"`
+	// Tracker is where issues are kept: github:OWNER/REPO for GitHub
+	// Issues, or a folder path. Empty is a folder in git's own directory,
+	// shared by every worktree. ANDON_TRACKER overrides it.
+	Tracker string `yaml:"tracker,omitempty"`
 	// AdoptedAt is the commit the repo adopted andon at. History up to
 	// it is not judged by the branch rules.
 	AdoptedAt string `yaml:"adopted_at,omitempty"`
@@ -141,7 +145,7 @@ func Load(root string) (Config, error) {
 		name = LegacyFileName
 		raw, err = os.ReadFile(filepath.Join(root, name))
 		if errors.Is(err, os.ErrNotExist) {
-			return Config{}, fmt.Errorf("read %s: no %s here; run `adn init` to create one", FileName, FileName)
+			return Config{}, fmt.Errorf("read %s: no %s here; run `andon init` to create one", FileName, FileName)
 		}
 	}
 	if err != nil {
@@ -178,6 +182,11 @@ func Parse(raw []byte) (Config, error) {
 
 // Validate reports the first missing field a repo must state itself.
 func (c Config) Validate() error {
+	if repo, ok := strings.CutPrefix(c.Tracker, "github:"); ok {
+		if owner, name, ok := strings.Cut(repo, "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+			return fmt.Errorf("%s: tracker %q names no GitHub repository: after github: it needs OWNER/REPO, e.g. github:my-org/my-app", FileName, c.Tracker)
+		}
+	}
 	switch {
 	case c.Name == "":
 		return fmt.Errorf("%s: name is required", FileName)

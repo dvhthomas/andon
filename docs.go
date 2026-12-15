@@ -1,10 +1,10 @@
-// Package andon holds the documents built into the adn binary. The command
-// itself is in cmd/adn.
+// Package andon holds the documents built into the andon binary. The command
+// itself is in cmd/andon.
 package andon
 
 import _ "embed" // the go:embed lines below need it
 
-// Guide is docs/process/guide.md, which `adn guide` prints after filling its
+// Guide is docs/process/guide.md, which `andon guide` prints after filling its
 // placeholders.
 //
 //go:embed docs/process/guide.md

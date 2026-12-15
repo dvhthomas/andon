@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// gitCalls runs one adn command with git wrapped, and returns how many git
+// gitCalls runs one andon command with git wrapped, and returns how many git
 // processes it started. Counting processes, not timing them, keeps the test
 // exact on any machine.
 func gitCalls(t *testing.T, args ...string) int {
@@ -64,7 +64,7 @@ func TestACommandsGitCallsDoNotGrowWithTheRepo(t *testing.T) {
 	grownLab(t, 12, 6)
 	for _, c := range commands {
 		if got := gitCalls(t, c...); got != small[c[0]] {
-			t.Errorf("adn %s: %d git processes on a repo of 2 files in 1 commit, %d on 12 files in 6 commits; the cost must not grow with the repo", c[0], small[c[0]], got)
+			t.Errorf("andon %s: %d git processes on a repo of 2 files in 1 commit, %d on 12 files in 6 commits; the cost must not grow with the repo", c[0], small[c[0]], got)
 		}
 	}
 }

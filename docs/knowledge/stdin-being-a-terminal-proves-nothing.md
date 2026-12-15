@@ -3,7 +3,7 @@ title: "Is stdin a terminal?" does not tell a person from an agent
 status: current
 updated: 2026-12-13
 applies_to:
-  - cmd/adn/main.go
+  - cmd/andon/main.go
 symptoms:
   - an agent's person move is accepted
   - a confirmation prompt is answered by a pipe

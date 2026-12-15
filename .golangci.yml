@@ -4,13 +4,13 @@ linters:
   default: standard        # errcheck, govet, ineffassign, staticcheck, unused
   enable:
     - errorlint            # errors compared or wrapped correctly
-    - misspell           # with adn, the command name, as a known word
+    - misspell           # with andon, the command name, as a known word
     - unconvert
     - bodyclose
     - nilerr
   settings:
     misspell:
-      ignore-rules: [adn]
+      ignore-rules: [andon]
 formatters:
   enable:
     - gofmt

@@ -17,7 +17,7 @@ import (
 // GitHub keeps issues in a GitHub repo, through the gh CLI. Andon is
 // its only writer (docs/adr/2026-12-13-andon-writes-to-the-tracker.md):
 //
-//   - each issue is a GitHub issue labelled `adn` and `adn:<state>`;
+//   - each issue is a GitHub issue labelled `andon` and `andon:<state>`;
 //   - andon's full record of the issue is a comment it posts on every
 //     change, so the latest record comment is the issue, and the earlier ones
 //     are its history on GitHub;
@@ -63,7 +63,7 @@ func (g GitHub) gh(stdin []byte, args ...string) ([]byte, error) {
 
 func (g GitHub) ensureLabel(name string) error {
 	_, err := g.gh(nil, "label", "create", name, "--repo", g.Repo, "--force",
-		"--description", "managed by andon; change it only with `adn issue move`")
+		"--description", "managed by andon; change it only with `andon issue move`")
 	return err
 }
 
@@ -180,7 +180,7 @@ func recordBody(is Issue) ([]byte, error) {
 		e := is.History[n-1]
 		what = fmt.Sprintf("#%d: %s → %s by %s", is.ID, e.From, e.To, e.Actor)
 	}
-	return fmt.Appendf(nil, "%s\n**andon record %d.** %s. Written by `adn`; do not edit, the audit checks it.\n\n```json\n%s\n```\n",
+	return fmt.Appendf(nil, "%s\n**andon record %d.** %s. Written by `andon`; do not edit, the audit checks it.\n\n```json\n%s\n```\n",
 		recordMarker, is.Version, what, raw), nil
 }
 
@@ -215,7 +215,7 @@ func (g GitHub) Create(fn func(id int) Issue) (Issue, error) {
 		}
 	}
 	out, err := g.gh(nil, "issue", "create", "--repo", g.Repo, "--title", draft.Title,
-		"--body", "Managed by `adn`. Its state and history are andon record comments below; change it only with `adn issue move`.",
+		"--body", "Managed by `andon`. Its state and history are andon record comments below; change it only with `andon issue move`.",
 		"--label", baseLabel, "--label", stateLabel(draft.State))
 	if err != nil {
 		return Issue{}, err

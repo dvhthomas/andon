@@ -1,7 +1,7 @@
 # andon: standing spec
 
 What andon must do today. Tests cite items with `spec: <ID>`;
-`adn spec` lists which are proven.
+`andon spec` lists which are proven.
 
 ## Behaviours
 
@@ -89,7 +89,7 @@ what it touches.
 
 ### B-GRAPH-05 Building ends on a recorded clean pass
 Each build pass is one gate run on one committed tree, recorded with
-`adn gate --issue N`. building → verifying needs at least one pass, a last
+`andon gate --issue N`. building → verifying needs at least one pass, a last
 pass with no failures, and gate evidence for that same tree. One tree is
 recorded once.
 
@@ -101,7 +101,7 @@ merge-ready: that one merges first.
 ### B-GRAPH-07 Concurrent specs may not take the same IDs
 A branch that adds a spec ID another open issue's branch also adds is
 refused at spec-review, at a bug's cited → approved, and at merge-ready;
-`adn branch` reports it.
+`andon branch` reports it.
 
 ### B-GRAPH-08 The person can pull any open issue
 The person may move any issue that is not done to `needs-person`, with a
@@ -153,7 +153,7 @@ An issue that was sent back may not reach merge-ready on a branch whose only
 learned declaration is `none`.
 
 ### B-BRANCH-04 History before adoption is not judged
-`adn init` on an existing repo records the adoption commit; the branch
+`andon init` on an existing repo records the adoption commit; the branch
 rules compare against the merge-base with main, or the adoption commit.
 
 ### B-BRANCH-07 A lesson that is a rule is named as a proven spec item
@@ -167,7 +167,7 @@ The move to merge-ready is refused for a branch that does not contain the tip
 of the main branch.
 
 ### B-BRANCH-06 A clean rebase is not a return
-`adn rebase` replays the branch onto main when git needs no decisions. A
+`andon rebase` replays the branch onto main when git needs no decisions. A
 conflict aborts the rebase and leaves the branch exactly as it was; that needs
 a developer.
 
@@ -184,19 +184,19 @@ failure, so a build pass counts every failing case, not just the first
 command's.
 
 ### B-GATE-03 The gate includes the repo check
-`adn gate` runs `adn check` before the declared commands; a check
+`andon gate` runs `andon check` before the declared commands; a check
 problem fails the gate and counts as a failure in a build pass.
 
 ### B-INIT-01 A scaffolded repo passes its own check
-`adn init` writes the self-description and the result passes
-`adn check` immediately. It never overwrites a file.
+`andon init` writes the self-description and the result passes
+`andon check` immediately. It never overwrites a file.
 
 ### B-INIT-02 A scaffolded repo carries the lesson and decision formats
 The knowledge and decisions folders' READMEs each hold the format, with
-an example that passes `adn check` when copied into a file of its own.
+an example that passes `andon check` when copied into a file of its own.
 
 ### B-INIT-03 Adopting a repo asks before changing its instruction files
-When `AGENTS.md` already exists and does not mention `adn issue brief`,
+When `AGENTS.md` already exists and does not mention `andon issue brief`,
 init asks to append the line telling an agent with an issue number to run it.
 When CLAUDE.md or GEMINI.md exists and does not mention `AGENTS.md`, init
 asks to add `@AGENTS.md` to it, since those tools skip `AGENTS.md` when their
@@ -216,6 +216,24 @@ It writes them only after a yes or `--yes`; with no terminal and no
 `--yes`, it writes nothing. A flag replaces that one setting. Where the repo
 shows no gate, init stops and asks for `--gate`.
 
+### B-INIT-07 Init proposes the repo's own name and tracker, even from a worktree
+Init proposes the name of the repository origin points at, else the main
+checkout's folder, never a worktree's folder; and, when origin is on
+github.com, `tracker: github:OWNER/REPO`. After setting the hooks folder it
+reads back the one git uses, and says how to fix it when a worktree's own
+config overrides it.
+
+### B-TRACK-04 Issues need no setup, and every worktree shares them
+Issues are kept where `ANDON_TRACKER` says, else where andon.yaml's `tracker`
+says, else in `.git/andon/issues`. Git's own directory is shared by every
+worktree of a clone and never committed, so an issue filed in one worktree is
+seen in another.
+
+### B-TRACK-05 Evidence needs no setup, whichever the tracker
+Evidence files go in `ANDON_EVIDENCE`, else beside a tracker folder someone
+named, else in `.git/andon/evidence`, for GitHub trackers too, so a gate pass
+recorded in one worktree is found by a review in another.
+
 ### B-INIT-06 andon runs at the top of a git repo
 Every command but `guide`, `version` and `guard` runs only in the top folder of
 a git repo: andon's evidence is git's (commits, their messages, the tree a
@@ -224,21 +242,22 @@ says to run `git init` first; in a subfolder it names the top folder. It
 writes nothing in either case.
 
 ### B-CTX-01 Context is the root plus what matches
-`adn context <paths>` lists the root `AGENTS.md`, nested `AGENTS.md` files
+`andon context <paths>` lists the root `AGENTS.md`, nested `AGENTS.md` files
 above the paths, and notes whose `applies_to` matches them. Nothing else.
 
 ### B-GUIDE-01 Andon explains itself
-`adn guide` answers what an agent needs to know before it acts: what to
+`andon guide` answers what an agent needs to know before it acts: what to
 do with an issue number, what it may write, how work moves, why a move is
 refused, when to stop, how to commit, and where lessons and decisions go. The
 workflow graph, the role lanes and the caps in it are printed from the data
-andon enforces, so the guide cannot drift from the rules. `adn`
+andon enforces, so the guide cannot drift from the rules. `andon`
 with no command points to it.
 
 ### B-INIT-04 Init records the repo's own main branch
-`adn init` sets `main` in `andon.yaml` to the branch the repo is on
-when it is not `main` (a fresh `git init` may give `master`), so rebase, the
-red check and merge readiness compare against the branch that exists.
+`andon init` proposes as `main` origin's default branch, else a `main` or
+`master` branch that exists, else the only branch a fresh repo has; never the
+branch a worktree has checked out. Rebase, the red check and merge readiness
+compare against it.
 
 ### B-BRIEF-01 A brief never promises a branch it does not name
 When an issue has a branch, the brief names it, sends the agent to the
@@ -248,16 +267,17 @@ says so and tells the agent not to commit to the main branch but to stop and
 ask the person for one.
 
 ### B-TRACK-01 Issues can live on GitHub, written only by andon
-With `ANDON_TRACKER=github:OWNER/REPO`, each issue is a GitHub issue
-labelled `adn` and `adn:<state>`. Andon's full record of the
+With `tracker: github:OWNER/REPO` in andon.yaml (or the same in
+`ANDON_TRACKER`), each issue is a GitHub issue
+labelled `andon` and `andon:<state>`. Andon's full record of the
 issue is a comment it posts on every change; the latest one is the issue. A
 done issue is closed. Blockers and the parent use GitHub's own dependencies
-and sub-issues. Evidence files stay in `ANDON_EVIDENCE`, which must be set,
+and sub-issues. Evidence files stay in the evidence folder (B-TRACK-05),
 and the record keeps their hashes. Agents change issues only through
-`adn`.
+`andon`.
 
 ### B-TRACK-02 A change made around andon on GitHub is found
-`adn audit` reports, for each GitHub issue: a record comment that was
+`andon audit` reports, for each GitHub issue: a record comment that was
 edited or deleted, a state label added or removed that the record does not
 explain, and an issue open or closed against its state. Every andon write
 makes GitHub show the record again (one state label; closed exactly when
@@ -270,7 +290,7 @@ since it was read, the update is refused, so it can be retried on the new
 state instead of overwriting it.
 
 ### B-GUIDE-02 The guide draws the workflow
-`adn guide` opens with a diagram of the workflow, as Markdown with the
+`andon guide` opens with a diagram of the workflow, as Markdown with the
 drawing in a text block, then the steps in order with what each role does
 and the checks that guard each step. Every state andon knows is in the
 drawing, so a new state cannot be added without drawing it.
@@ -281,22 +301,22 @@ typo fails loudly instead of being ignored. A repo that still has only the
 older andon.json keeps working.
 
 ### B-ROLES-01 Role instructions live in the repo, and the repo may add roles
-`adn init` writes each built-in role's instructions into the repo under
+`andon init` writes each built-in role's instructions into the repo under
 andon/roles/, and lists every role in `andon.yaml` with the files it
-may change and its instructions file. `adn issue brief` prints the
+may change and its instructions file. `andon issue brief` prints the
 instructions from the repo's files, so editing a file changes what that
 role is told. A role added to `andon.yaml` with its own instructions file
 is a role like any other. No agent may change `andon.yaml` or
 `andon/`.
 
 ### B-ROLES-02 A repo can see how its role files differ from the built-in ones
-`adn roles diff` shows, for each built-in role file, how the repo's copy
+`andon roles diff` shows, for each built-in role file, how the repo's copy
 differs from the version built into this binary.
 
 ### B-WORKFLOW-01 The workflow is the repo's, in andon.yaml
 `andon.yaml` holds the workflow: where each type of issue starts, each
 state with the role whose turn it is, and each move with the evidence it
-needs and the checks andon runs before allowing it. `adn init`
+needs and the checks andon runs before allowing it. `andon init`
 writes the built-in workflow there. A workflow that cannot work (a move from
 or to an unknown state, a state with no way out, an unknown role, evidence
 kind or check) is refused when the file is read.
@@ -309,7 +329,7 @@ issues created afterwards. An issue from before this existed uses the
 built-in workflow.
 
 ### B-CLI-01 Every command, argument, flag and variable explains itself
-`adn help`, `adn <command> --help` and the guide print every
+`andon help`, `andon <command> --help` and the guide print every
 command's purpose, arguments, flags, environment variables and examples
 from one table, and the CLI dispatches from that same table, so no command
 exists without its documentation. A flag described in fewer than 15 words,
@@ -321,7 +341,7 @@ expected, not a silent default.
 
 
 ### B-CLI-02 A wrong call says how to fix it and changes nothing
-Before a command runs, adn checks the call against the command table: an
+Before a command runs, andon checks the call against the command table: an
 unknown command or flag anywhere on the line, a flag that belongs to another
 command, a missing or stray argument. It names the nearest command or flag,
 or the commands a flag belongs to, ends with a `hint:` line saying what to
@@ -334,7 +354,7 @@ where the settings came from, each process started with its folder, time and
 outcome, and how long the command took. What the command prints on stdout,
 and its exit status, are the same with or without it.
 ### B-AUDIT-01 Each issue's history replays through the graph
-`adn audit` replays every issue from its start state: each event leaves
+`andon audit` replays every issue from its start state: each event leaves
 the state the last one entered, is a legal edge for its actor with the
 evidence that edge needs (or a person's pull, or a recorded safety exit),
 time never runs backwards, and the replay ends in the issue's state. Every
@@ -343,24 +363,24 @@ file edited by hand from `building` to `merge-ready` is reported as "ends in
 merge-ready but its history ends in building".
 
 ### B-AUDIT-02 Every commit since adoption keeps the commit rules
-`adn audit` re-checks each commit since `adopted_at`: it names a known
+`andon audit` re-checks each commit since `adopted_at`: it names a known
 role, every file it changes is in that role's lane, and the lines it adds
 hold no secret. A commit made with `--no-verify` is reported like any other.
 
 ### B-AUDIT-03 The audit runs without being asked
-`adn verify` (what pre-push runs) includes the audit. Every agent move
+`andon verify` (what pre-push runs) includes the audit. Every agent move
 audits that issue first and is refused on a finding; a person's move is not,
 so the person can always pull the issue and fix it.
 
 ### B-GUARD-01 Agent harnesses can stop an edit before it happens
-`adn guard` refuses, with exit status 2, a tool call that would change
+`andon guard` refuses, with exit status 2, a tool call that would change
 the person's own files, write outside the agent's lane when its role is
 known, or commit or push without the repo's git hooks. It reads paths as
 arguments or a harness's tool call as JSON on stdin, and allows everything
 outside an andon repo.
 
 ### B-VERSION-01 The binary says which version it is
-`adn version`, `--version` and `-v` print the release version and
+`andon version`, `--version` and `-v` print the release version and
 commit, or, for a build from source, the module version or the commit it
 was built from. The guide names the version that printed it.
 

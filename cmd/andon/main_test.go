@@ -61,7 +61,7 @@ func TestTheGateRunsTheRepoCheckFirst(t *testing.T) {
 		}
 	}
 	chdir(t, dir)
-	if err := cmdInit([]string{"--name", "x", "--gate", "true"}); err != nil {
+	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--yes"}); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, "docs/ops/run.md", "See `docs/missing/file.go`.\n")
@@ -83,7 +83,7 @@ func labRepo(t *testing.T) {
 		}
 	}
 	chdir(t, dir)
-	if err := cmdInit([]string{"--name", "x", "--gate", "true"}); err != nil {
+	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--yes"}); err != nil {
 		t.Fatal(err)
 	}
 	commit(t, map[string]string{"impl.go": "package x\n"})
@@ -352,8 +352,8 @@ func TestTheGuideIsPrintedFromTheRulesItDescribes(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"adn issue brief", "needs-person", strconv.Itoa(tracker.Default().MaxReturns), strconv.Itoa(tracker.Default().MaxPasses),
-		"**The lesson.**", "superseded_by", "Role:", "adn audit",
+		"andon issue brief", "needs-person", strconv.Itoa(tracker.Default().MaxReturns), strconv.Itoa(tracker.Default().MaxPasses),
+		"**The lesson.**", "superseded_by", "Role:", "andon audit",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the guide does not mention %q", want)
@@ -371,7 +371,7 @@ func TestAdoptingARepoAsksBeforeChangingItsInstructionFiles(t *testing.T) {
 	chdir(t, dir)
 	mustWrite(t, "AGENTS.md", "# mine\n")
 	mustWrite(t, "CLAUDE.md", "# claude rules\n")
-	args := []string{"--name", "x", "--gate", "true"}
+	args := []string{"--name", "x", "--gate", "true", "--main", "main", "--tracker", "local"}
 
 	defer func(p string) { ttyPath = p }(ttyPath)
 	ttyPath = filepath.Join(dir, "no-terminal")
@@ -391,7 +391,7 @@ func TestAdoptingARepoAsksBeforeChangingItsInstructionFiles(t *testing.T) {
 		}
 	}
 	agents, _ := os.ReadFile("AGENTS.md")
-	if n := strings.Count(string(agents), "adn issue brief"); n != 1 {
+	if n := strings.Count(string(agents), "andon issue brief"); n != 1 {
 		t.Errorf("AGENTS.md mentions the brief %d times, want once:\n%s", n, agents)
 	}
 	claude, _ := os.ReadFile("CLAUDE.md")
@@ -418,7 +418,7 @@ func TestAToolFileThatLinksToAGENTSIsLeftAlone(t *testing.T) {
 	agents, _ := os.ReadFile("AGENTS.md")
 	// Claude Code already reads AGENTS.md through the link: no import, and
 	// the brief line init appended is still there.
-	if strings.Contains(string(agents), "@AGENTS.md") || !strings.Contains(string(agents), "adn issue brief") || !strings.HasPrefix(string(agents), "# mine\n") {
+	if strings.Contains(string(agents), "@AGENTS.md") || !strings.Contains(string(agents), "andon issue brief") || !strings.HasPrefix(string(agents), "# mine\n") {
 		t.Fatalf("AGENTS.md, read through the link, was changed wrongly:\n%s", agents)
 	}
 }
@@ -475,7 +475,7 @@ func TestABriefWithNoBranchSaysSo(t *testing.T) {
 	}
 	putIn(t, s, is.ID, "spec-review")
 	err := issueBrief(s, []string{strconv.Itoa(is.ID)})
-	if err == nil || !strings.Contains(err.Error(), "adn issue move 1 approved --as person") {
+	if err == nil || !strings.Contains(err.Error(), "andon issue move 1 approved --as person") {
 		t.Fatalf("a person's step does not name the person's command: %v", err)
 	}
 }
@@ -538,17 +538,22 @@ func chdir(t *testing.T, dir string) {
 // spec: B-VERSION-01
 func TestABuildFromSourceSaysDev(t *testing.T) {
 	out := captureStdout(t, cmdVersion)
-	if strings.TrimSpace(out) != "adn dev" {
+	if strings.TrimSpace(out) != "andon dev" {
 		t.Fatalf("got %q", out)
 	}
 }
 
 // spec: B-TRACK-01
+// spec: B-TRACK-05
 func TestAndonTrackerPicksTheBackend(t *testing.T) {
+	labRepo(t)
 	t.Setenv("ANDON_EVIDENCE", "")
 	t.Setenv("ANDON_TRACKER", "github:lab/issues")
-	if _, err := store(); err == nil || !strings.Contains(err.Error(), "ANDON_EVIDENCE") {
-		t.Fatalf("a GitHub tracker without an evidence store: got %v", err)
+	if _, err := store(); err != nil {
+		t.Fatalf("a GitHub tracker needs no evidence folder of its own: %v", err)
+	}
+	if got := filepath.ToSlash(evStore().Dir); !strings.HasSuffix(got, ".git/andon/evidence") {
+		t.Errorf("evidence for a GitHub tracker should default to .git/andon/evidence, got %s", got)
 	}
 	t.Setenv("ANDON_EVIDENCE", t.TempDir())
 	s, err := store()
@@ -656,7 +661,7 @@ func TestRolesDiffShowsWhatTheRepoChanged(t *testing.T) {
 	}
 }
 
-// newIssue files an issue with `adn issue new` and returns it.
+// newIssue files an issue with `andon issue new` and returns it.
 func newIssue(t *testing.T, s tracker.Backend, title string) tracker.Issue {
 	t.Helper()
 	before, _ := s.All()
@@ -755,7 +760,7 @@ func TestTheVersionNamesWhatIsRunning(t *testing.T) {
 		}
 	}
 	for _, flag := range []string{"--version", "version"} {
-		if out := captureStdout(t, func() error { return run([]string{flag}) }); !strings.HasPrefix(out, "adn ") {
+		if out := captureStdout(t, func() error { return run([]string{flag}) }); !strings.HasPrefix(out, "andon ") {
 			t.Errorf("%s printed %q", flag, out)
 		}
 	}

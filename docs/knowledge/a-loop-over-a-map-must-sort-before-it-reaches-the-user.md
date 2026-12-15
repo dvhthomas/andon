@@ -7,7 +7,7 @@ applies_to:
   - internal/check/rules.go
 symptoms:
   - the same andon.yaml gives a different error on a second run
-  - adn check lists the same problems in a different order each time
+  - andon check lists the same problems in a different order each time
   - a test that checks the first error passes sometimes
 verified_by: 'config_test.go TestEachMissingSettingIsNamedSoThePersonCanFixIt'
 ---
@@ -20,6 +20,6 @@ someone reads, range over `slices.Sorted(maps.Keys(m))` instead of `m`.
 Only a loop that fills another map, or sums, may use the map's own order.
 
 **Why it bites.** It looks fine with one entry, which is what most tests
-use. `Validate` named a different bad role from run to run, and `adn check`
+use. `Validate` named a different bad role from run to run, and `andon check`
 listed unknown spec citations in a new order each time. Neither showed up
 until a test put several entries in the map and ran the check repeatedly.

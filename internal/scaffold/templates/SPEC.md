@@ -1,7 +1,7 @@
 # {{name}}: standing spec
 
 What the product must do today. Each item has an ID and an example; tests
-cite it with a comment line `spec: <ID>`. `adn spec` lists which items are
+cite it with a comment line `spec: <ID>`. `andon spec` lists which items are
 proven. A change may not leave an item unproven that was proven before, and a
 new item arrives with its test.
 

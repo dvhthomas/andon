@@ -90,7 +90,7 @@ func TestAnOlderRepoWithAndonJSONStillLoads(t *testing.T) {
 	if c, err := Load(dir); err != nil || c.Name != "old" {
 		t.Fatalf("got %+v, %v", c, err)
 	}
-	if _, err := Load(t.TempDir()); err == nil || !strings.Contains(err.Error(), "adn init") {
+	if _, err := Load(t.TempDir()); err == nil || !strings.Contains(err.Error(), "andon init") {
 		t.Fatalf("no settings file: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(minimal), 0o644); err != nil {

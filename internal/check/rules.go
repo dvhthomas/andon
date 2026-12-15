@@ -379,7 +379,7 @@ func TraceSpec(fsys fs.FS, cfg config.Config, files []string) (Trace, bool) {
 }
 
 // SpecTrace fails a citation of an ID the spec does not have. Which items
-// are not yet proven is computed, never written down: `adn spec` lists
+// are not yet proven is computed, never written down: `andon spec` lists
 // them, and the branch check refuses a change that leaves an item unproven
 // that was proven before, or adds one without a test.
 func SpecTrace(fsys fs.FS, cfg config.Config, files []string) []Problem {

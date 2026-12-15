@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -102,7 +103,7 @@ func TestMergeReadyChecksTheBranchAgainstMainAndOtherWork(t *testing.T) {
 	t.Run("a branch that breaks the branch rules stays in review", func(t *testing.T) {
 		s, is := reviewLab(t, "feat", "fix\n\nRole: developer")
 		err := toMergeReady(t, s, is.ID)
-		if err == nil || !strings.Contains(err.Error(), "`adn branch` has") {
+		if err == nil || !strings.Contains(err.Error(), "`andon branch` has") {
 			t.Fatalf("want a branch-rules refusal, got %v", err)
 		}
 		if got, _ := s.Get(is.ID); got.State != "reviewing" {
@@ -465,5 +466,109 @@ func TestAndonRunsOnlyAtTheTopOfAGitRepo(t *testing.T) {
 		if err := run([]string{cmd}); err != nil {
 			t.Errorf("%s should work anywhere, got %v", cmd, err)
 		}
+	}
+}
+
+// spec: B-TRACK-04
+// spec: B-TRACK-05
+func TestIssuesAndEvidenceNeedNoSetupAndEveryWorktreeSharesThem(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", "")
+	t.Setenv("ANDON_EVIDENCE", "")
+	top, _ := os.Getwd()
+	common := filepath.Join(top, ".git", "andon")
+	where := func() (string, string) {
+		t.Helper()
+		s, err := store()
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, ok := s.(tracker.Local)
+		if !ok {
+			return fmt.Sprintf("%#v", s), evStore().Dir
+		}
+		return l.Dir, evStore().Dir
+	}
+	resolved := func(p string) string { r, _ := filepath.EvalSymlinks(p); return r }
+	issues, evidence := where()
+	if resolved(issues) != resolved(filepath.Join(common, "issues")) || resolved(filepath.Dir(evidence)) != resolved(common) {
+		t.Errorf("with nothing set, want issues and evidence in %s; got %s and %s", common, issues, evidence)
+	}
+	if err := run([]string{"issue", "list"}); err != nil {
+		t.Errorf("issue commands should work with no tracker set: %v", err)
+	}
+
+	wt := filepath.Join(t.TempDir(), "task-folder")
+	mustGit(t, ".", "worktree", "add", "-q", "-b", "task", wt)
+	chdir(t, wt)
+	wtIssues, wtEvidence := where()
+	if resolved(wtIssues) != resolved(issues) || resolved(filepath.Dir(wtEvidence)) != resolved(filepath.Dir(evidence)) {
+		t.Errorf("a worktree should share the clone's issues and evidence: %s and %s, want %s and %s", wtIssues, wtEvidence, issues, evidence)
+	}
+
+	chdir(t, top)
+	cfg, _ := os.ReadFile("andon.yaml")
+	mustWrite(t, "andon.yaml", string(cfg)+"tracker: \"github:lab/app\"\n")
+	if s, _ := store(); fmt.Sprintf("%v", s.(tracker.GitHub).Repo) != "lab/app" {
+		t.Errorf("andon.yaml's tracker should be used, got %#v", s)
+	}
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	if _, ok := mustStore(t).(tracker.Local); !ok {
+		t.Error("ANDON_TRACKER should override andon.yaml's tracker")
+	}
+}
+
+func mustStore(t *testing.T) tracker.Backend {
+	t.Helper()
+	s, err := store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// spec: B-INIT-07
+func TestInitInAWorktreeProposesTheReposSettingsNotTheWorktrees(t *testing.T) {
+	top := filepath.Join(t.TempDir(), "cmw")
+	if err := os.MkdirAll(top, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, top, "init", "-q", "-b", "main")
+	mustGit(t, top, "config", "user.email", "lab@example.invalid")
+	mustGit(t, top, "config", "user.name", "lab")
+	mustGit(t, top, "remote", "add", "origin", "git@github.com:CalcMark/cmw.git")
+	mustGit(t, top, "commit", "-q", "--allow-empty", "-m", "first")
+	wt := filepath.Join(top, ".claude", "worktrees", "homebrew-postflight-x1")
+	mustGit(t, top, "worktree", "add", "-q", "-b", "claude/andon-adopt", wt)
+	chdir(t, wt)
+	mustWrite(t, "go.mod", "module x\n")
+	out := captureStdout(t, func() error { return run([]string{"init", "--yes"}) })
+	cfg, _ := os.ReadFile("andon.yaml")
+	for _, want := range []string{`name: "cmw"`, `tracker: "github:CalcMark/cmw"`} {
+		if !strings.Contains(string(cfg), want) {
+			t.Errorf("andon.yaml should have %s:\n%s", want, cfg)
+		}
+	}
+	if strings.Contains(string(cfg), "claude/andon-adopt") || strings.Contains(string(cfg), "homebrew") {
+		t.Errorf("andon.yaml names the worktree's branch or folder:\n%s", cfg)
+	}
+	for _, want := range []string{"the repository origin points at", "the repo has a main branch", "origin is github.com/CalcMark/cmw"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("init should say why: want %q in:\n%s", want, out)
+		}
+	}
+}
+
+// spec: B-INIT-07
+func TestInitSaysWhenAWorktreeOverridesItsHooks(t *testing.T) {
+	labRepo(t)
+	mustGit(t, ".", "config", "extensions.worktreeConfig", "true")
+	mustGit(t, ".", "config", "--worktree", "core.hooksPath", "/somewhere/else")
+	if err := os.Remove("andon.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() error { return run([]string{"init", "--yes", "--gate", "true"}) })
+	if !strings.Contains(out, "NOT active here") || !strings.Contains(out, "git config --worktree core.hooksPath .githooks") {
+		t.Errorf("init should say the hooks are not active and how to fix it:\n%s", out)
 	}
 }

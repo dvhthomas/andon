@@ -14,7 +14,7 @@ func TestATracedCommandSaysWhatRanHowLongAndHowItEnded(t *testing.T) {
 	defer To(nil)
 	_, _ = Output(exec.Command("sh", "-c", "echo oops >&2; exit 3"))
 	got := b.String()
-	for _, s := range []string{"adn: ran sh -c 'echo oops >&2; exit 3': ", " ms, exit status 3", "  | oops"} {
+	for _, s := range []string{"andon: ran sh -c 'echo oops >&2; exit 3': ", " ms, exit status 3", "  | oops"} {
 		if !strings.Contains(got, s) {
 			t.Errorf("want %q in:\n%s", s, got)
 		}

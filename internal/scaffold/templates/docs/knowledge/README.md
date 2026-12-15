@@ -1,11 +1,11 @@
 # knowledge
 
 Findings: what someone learned the hard way, so the next person or agent does
-not. One finding per file, named for the finding (`<slug>.md`). `adn check`
+not. One finding per file, named for the finding (`<slug>.md`). `andon check`
 enforces this format.
 
 Before writing a spec, a plan or a fix, search these by `symptoms` (what you
-are seeing) and `applies_to` (what you are touching). `adn context <paths>`
+are seeing) and `applies_to` (what you are touching). `andon context <paths>`
 lists the ones whose `applies_to` matches.
 
 ## Format
@@ -30,7 +30,7 @@ applies_to:
 symptoms:
   - agents skim or ignore AGENTS.md
   - a rule was added to AGENTS.md for one directory
-verified_by: adn check (caps the root AGENTS.md)
+verified_by: andon check (caps the root AGENTS.md)
 ---
 
 # Every line in the root AGENTS.md costs every session

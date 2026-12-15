@@ -25,13 +25,14 @@ type Options struct {
 	Ignore    []string // when empty, the default
 	AdoptedAt string   // the commit an existing repo adopts andon at
 	Main      string   // the branch work merges into, when it is not "main"
+	Tracker   string   // where issues are kept; empty is git's own directory
 }
 
 // Init writes the scaffold into dir. It returns the files written and the
 // files left alone because they existed.
 func Init(dir string, o Options) (written, skipped []string, err error) {
 	cfg := config.Defaults()
-	cfg.Name, cfg.Gate, cfg.Red, cfg.AdoptedAt = o.Name, o.Gate, o.Red, o.AdoptedAt
+	cfg.Name, cfg.Gate, cfg.Red, cfg.AdoptedAt, cfg.Tracker = o.Name, o.Gate, o.Red, o.AdoptedAt, o.Tracker
 	if o.Main != "" {
 		cfg.Main = o.Main
 	}

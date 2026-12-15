@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// say runs adn as main does and returns what it prints for the error and
+// say runs andon as main does and returns what it prints for the error and
 // the exit status.
 func say(t *testing.T, args ...string) (string, int) {
 	t.Helper()
@@ -21,21 +21,21 @@ func say(t *testing.T, args ...string) (string, int) {
 // spec: B-CLI-02
 func TestAMistakenCallSaysHowToFixIt(t *testing.T) {
 	labRepo(t)
-	t.Setenv("ANDON_TRACKER", "")
+	t.Setenv("ANDON_TRACKER", "github:nope")
 	for _, tc := range []struct {
 		name string
 		args []string
 		says []string
 	}{
-		{"misspelt command", []string{"chek"}, []string{"no command `adn chek`", "did you mean `adn check`"}},
-		{"unknown subcommand", []string{"issue", "create", "x"}, []string{"`adn issue new`"}},
-		{"misspelt flag", []string{"init", "--gat", "x"}, []string{"--gat", "did you mean --gate", "adn init --help"}},
-		{"flag of another command", []string{"check", "--base", "main"}, []string{"`adn check` takes no flag --base", "`adn branch`", "`adn verify`"}},
+		{"misspelt command", []string{"chek"}, []string{"no command `andon chek`", "did you mean `andon check`"}},
+		{"unknown subcommand", []string{"issue", "create", "x"}, []string{"`andon issue new`"}},
+		{"misspelt flag", []string{"init", "--gat", "x"}, []string{"--gat", "did you mean --gate", "andon init --help"}},
+		{"flag of another command", []string{"check", "--base", "main"}, []string{"`andon check` takes no flag --base", "`andon branch`", "`andon verify`"}},
 		{"flag after the arguments", []string{"issue", "move", "3", "done", "--ass", "pm"}, []string{"--ass", "did you mean --as"}},
-		{"stray argument", []string{"gate", "extra"}, []string{"extra", "adn gate --help"}},
+		{"stray argument", []string{"gate", "extra"}, []string{"extra", "andon gate --help"}},
 		{"no such base", []string{"branch", "--base", "nosuch"}, []string{"--base nosuch", "git branch"}},
-		{"no tracker", []string{"issue", "list"}, []string{"ANDON_TRACKER is not set", "export ANDON_TRACKER="}},
-		{"help for no command", []string{"help", "chek"}, []string{"did you mean `adn check`"}},
+		{"bad tracker", []string{"issue", "list"}, []string{"github:nope", "names no GitHub repository", "github:my-org/my-app"}},
+		{"help for no command", []string{"help", "chek"}, []string{"did you mean `andon check`"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, code := say(t, tc.args...)
@@ -96,7 +96,7 @@ func TestVerboseShowsWhatRanWithoutChangingTheOutput(t *testing.T) {
 		if code != 0 || got != plain {
 			t.Errorf("%v: output changed with verbose (exit %d):\n%s\nwant:\n%s", args, code, got, plain)
 		}
-		for _, s := range []string{"adn: settings ", "andon.yaml", "git ls-files", " ms", "adn: check took "} {
+		for _, s := range []string{"andon: settings ", "andon.yaml", "git ls-files", " ms", "andon: check took "} {
 			if !strings.Contains(trace.String(), s) {
 				t.Errorf("%v: want %q in the verbose trace:\n%s", args, s, trace.String())
 			}

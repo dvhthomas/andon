@@ -1,7 +1,7 @@
 # adr
 
 Decisions that bind future work, one per file, named
-`YYYY-MM-DD-<slug>.md` for the day it was decided. `adn check` enforces
+`YYYY-MM-DD-<slug>.md` for the day it was decided. `andon check` enforces
 this format.
 
 Before choosing how to build something, read the accepted decisions it

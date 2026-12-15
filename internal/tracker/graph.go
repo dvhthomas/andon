@@ -158,7 +158,7 @@ func enter(is Issue, w Workflow, to string) Issue {
 func buildFinished(is Issue, p Proof) error {
 	switch {
 	case is.Passes == 0:
-		return fmt.Errorf("#%d has no recorded build pass; run `adn gate --issue %d --as developer`", is.ID, is.ID)
+		return fmt.Errorf("#%d has no recorded build pass; run `andon gate --issue %d --as developer`", is.ID, is.ID)
 	case is.LastFailures > 0:
 		return fmt.Errorf("#%d's last pass had %d failures", is.ID, is.LastFailures)
 	case p.Tree != is.LastPassTree:
@@ -202,7 +202,7 @@ func record(is Issue, to, actor string, p Proof, note string, now time.Time) Iss
 
 var needs = map[string]string{
 	FileEv:   "a non-empty evidence file (--evidence FILE)",
-	GateEv:   "a gate pass for the current tree (--evidence FILE from `adn gate --out FILE`)",
+	GateEv:   "a gate pass for the current tree (--evidence FILE from `andon gate --out FILE`)",
 	ReasonEv: "a reason of at least three words (--reason TEXT)",
 	SpecEv:   "a spec ID present in the repo's standing spec (--spec ID)",
 }

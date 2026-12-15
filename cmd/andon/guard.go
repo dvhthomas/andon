@@ -88,7 +88,7 @@ func guardProblems(cfg config.Config, root, role string, c toolCall) []string {
 		case branch.Guarded(rel):
 			out = append(out, rel+" is the person's own file (andon's settings, role instructions or hooks); no agent changes it. Stop and ask the person to make this change")
 		case role != "" && !branch.MayWrite(cfg, role, rel):
-			out = append(out, fmt.Sprintf("%s is outside the %s role's lane; `adn roles` lists what each role may write. If the work needs this file, hand the issue on or ask the person", rel, role))
+			out = append(out, fmt.Sprintf("%s is outside the %s role's lane; `andon roles` lists what each role may write. If the work needs this file, hand the issue on or ask the person", rel, role))
 		}
 	}
 	return out
@@ -151,7 +151,7 @@ func cmdGuard(args []string) error {
 			return err
 		}
 	} else if len(c.Paths) == 0 {
-		return errors.New("give the paths to check, or --json with the tool call on stdin; run `adn guard --help`")
+		return errors.New("give the paths to check, or --json with the tool call on stdin; run `andon guard --help`")
 	}
 	role := o.as
 	if role == "" {

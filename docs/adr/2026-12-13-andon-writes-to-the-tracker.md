@@ -12,8 +12,8 @@ skipped, and only an after-the-fact audit could notice.
 
 **Decision.** Andon is the only writer of issue state. Each tracker is a
 backend behind one interface in andon (local folder, GitHub, others
-later); `adn issue move` checks the move and then writes it to the
-backend. Agents use `adn`, not the tracker's CLI. The audit reads the
+later); `andon issue move` checks the move and then writes it to the
+backend. Agents use `andon`, not the tracker's CLI. The audit reads the
 backend's own history (for GitHub, the issue timeline) and reports any state
 change andon did not make.
 

@@ -2,7 +2,7 @@
 
 ## What andon is
 
-`adn` is a command-line tool. It runs software work the way a small
+`andon` is a command-line tool. It runs software work the way a small
 team would: a PM agent writes the spec, an architect plans, a developer
 builds, a tester checks, a reviewer reviews, and you (the person) approve the
 spec and merge.
@@ -18,7 +18,7 @@ rules live in your repo and in this tool, not in one agent's settings.
 
 ## What setup adds to your repo
 
-Running `adn init` in a repo adds these files. You commit them like any
+Running `andon init` in a repo adds these files. You commit them like any
 other file.
 
 | File | What it is for |
@@ -49,18 +49,21 @@ Setup is one command per repo, so several repos cost minutes, not days.
 
 ### 2. Where do issues live?
 
-The environment variable `ANDON_TRACKER` names the tracker. There are two,
-and agents use the same `adn issue` commands with either. The details,
-with every command, are in [docs/trackers.md](trackers.md).
+The `tracker` setting in `andon.yaml` says. `andon init` proposes
+`github:OWNER/REPO` when origin is on GitHub; `--tracker` changes it. Agents
+use the same `andon issue` commands with any tracker. The details, with every
+command, are in [docs/trackers.md](trackers.md).
 
-| `ANDON_TRACKER` | Issues live | Choose it when | Consequence |
+| `tracker:` | Issues live | Choose it when | Consequence |
 |---|---|---|---|
-| a folder, e.g. `$HOME/work/my-app-issues` | one JSON file per issue, on this machine | you work alone on one machine, or are trying andon out | nobody else sees the issues; no network needed |
+| left out | one JSON file per issue in `.git/andon/issues`, shared by every worktree of this clone | you work alone on one machine, or are trying andon out | nobody else sees the issues; nothing to set up |
+| a folder, e.g. `/Users/me/work/my-app-issues` | one JSON file per issue, in that folder | several repos should share one tracker | keep the folder outside every repo |
 | `github:OWNER/REPO` | GitHub issues in that repo | other people should see the work, or you want it in GitHub's UI | needs `gh` logged in; each change posts a record comment; anyone with write access *could* edit an issue by hand, and the audit reports it if they do |
 
-Evidence files (test output, specs) go in `ANDON_EVIDENCE`. With a folder
-tracker it defaults to a folder inside it; with GitHub you must set it, since
-GitHub holds the evidence's hashes but not the files.
+Evidence files (test output, specs) go in `.git/andon/evidence`, or beside a
+tracker folder you named. GitHub holds the evidence's hashes, not the files.
+`ANDON_EVIDENCE` names another folder, such as a synced one another machine
+can audit from. `ANDON_TRACKER` overrides the tracker for one shell.
 
 - Put a tracker folder **outside** your repos, so issues are not mixed into
   code history. With several repos, use **one** tracker for all of them.
@@ -79,32 +82,38 @@ step runs it, so it decides both how strict and how slow andon is.
 
 ### 4. New repo, or one that already exists?
 
-- **New:** `adn check` and `adn audit` pass at once. The gate passes
+- **New:** `andon check` and `andon audit` pass at once. The gate passes
   once there is code for it to test: for Go, `go vet` fails on a module that
   has no packages yet. The first feature fixes that.
 - **Existing:** setup never overwrites your files and asks before changing
   any. History before setup is not judged. Expect some cleanup before
-  `adn check` passes, more the more docs the repo has; step 3 of the
+  `andon check` passes, more the more docs the repo has; step 3 of the
   existing-repo setup below lists what it usually finds.
 
 ## Install the tool (once per machine)
 
 It is a single binary with no other dependencies. Download the archive for
-your OS from <https://github.com/dvhthomas/andon/releases> and put `adn` on
+your OS from <https://github.com/dvhthomas/andon/releases> and put `andon` on
 your PATH, or install it with Go:
 
 ```text
-go install github.com/dvhthomas/andon/cmd/adn@latest
+go install github.com/dvhthomas/andon/cmd/andon@latest
 ```
+
+Up to v0.1.4 the command was called `adn`. A repo set up then has hooks that
+call `adn`, and `ANDON_TRACKER` was required. To move it to v0.1.5, change
+`adn` to `andon` in `.githooks/commit-msg` and `.githooks/pre-push`, add
+`tracker: "github:OWNER/REPO"` (or a folder) to `andon.yaml` if you used one,
+and commit those as the person.
 
 Or build it from source:
 
 ```text
 git clone https://github.com/dvhthomas/andon
 cd andon
-go build -o "$HOME/bin/adn" ./cmd/adn     # or any folder on your PATH
-adn version                            # prints: adn dev
-adn guide                              # prints the whole process
+go build -o "$HOME/bin/andon" ./cmd/andon     # or any folder on your PATH
+andon version                            # prints: andon dev
+andon guide                              # prints the whole process
 ```
 
 ## Your part, as the person
@@ -112,11 +121,11 @@ adn guide                              # prints the whole process
 You approve specs, merge finished work, and decide anything the rules send to
 you (an issue in `needs-person`). Agents cannot make these moves.
 
-- `adn issue ready` lists open issues by whose turn it is; yours are
+- `andon issue ready` lists open issues by whose turn it is; yours are
   under `person:`.
-- You make a move with `adn issue move <N> <state> --as person`. It asks
+- You make a move with `andon issue move <N> <state> --as person`. It asks
   you to type the issue number, which an agent without your terminal cannot.
-- Read `adn guide` once. Its table shows every move, who makes it, and
+- Read `andon guide` once. Its table shows every move, who makes it, and
   what evidence it needs.
 
 ## First setup: a new repo
@@ -127,20 +136,20 @@ you (an issue in `needs-person`). Agents cannot make these moves.
 git init -b main my-app
 cd my-app
 go mod init example.com/my-app
-adn init                          # shows the settings it works out, asks, writes them
+andon init                          # shows the settings it works out, asks, writes them
 git add -A
 git commit -m "Adopt andon" -m "Role: person"
-adn check                         # prints: check: ok
+andon check                         # prints: check: ok
 ```
 
 andon works only in a git repo, run from its top folder: its evidence is
 commits and the trees a gate passed on. Outside a repo, every command but
-`adn guide` and `adn version` says to run `git init` first.
+`andon guide` and `andon version` says to run `git init` first.
 
-`adn init` reads the repo and proposes each setting with where it came
+`andon init` reads the repo and proposes each setting with where it came
 from: the name is the folder's, the gate is `go vet ./...` and `go test ./...`
 because of go.mod, and so on. Type yes to write them. To change one, give its
-flag, such as `adn init --gate "make ci"`; `adn help init` lists them. A repo
+flag, such as `andon init --gate "make ci"`; `andon help init` lists them. A repo
 it cannot read the settings from makes it stop and name the flag to give.
 
 The second `-m` makes `Role: person` the last paragraph of the message. Every
@@ -150,9 +159,8 @@ refuses one without it.
 **2. File the first piece of work, on a branch of its own.**
 
 ```text
-export ANDON_TRACKER="$HOME/work/my-app-issues"     # better: in your shell profile
 git worktree add ../my-app-1 -b issue-1               # a separate checkout for this issue
-adn issue new --as person --type feature --branch issue-1 "The first thing it must do"
+andon issue new --as person --type feature --branch issue-1 "The first thing it must do"
 ```
 
 Each issue gets its own branch and its own checkout, so agents working on
@@ -162,22 +170,22 @@ ever committed straight to `main`; it arrives there when you merge.
 **3. Hand it to an agent.**
 
 ```text
-adn issue brief 1
+andon issue brief 1
 ```
 
 This prints everything the agent needs: its role (here, the PM), the checkout
 and branch to work in, the issue, and the rules. Give that text to any agent.
-When it finishes, run `adn issue ready` to see whose turn it is, and
-`adn issue brief 1` again for the next agent.
+When it finishes, run `andon issue ready` to see whose turn it is, and
+`andon issue brief 1` again for the next agent.
 
 ## First setup: an existing repo
 
-1. **Run `adn init`** in the repo. It proposes the settings, as above: on a
+1. **Run `andon init`** in the repo. It proposes the settings, as above: on a
    repo with a Taskfile or Makefile, the gate is its check or test task, and
    docs folders of dated plans or reports are left out of the doc checks.
    Read what it shows before typing yes. Where you already have a file, init keeps yours and asks before changing it:
    - an `AGENTS.md`: may it add one line telling agents to run
-     `adn issue brief <N>`?
+     `andon issue brief <N>`?
    - a CLAUDE.md or GEMINI.md: may it add `@AGENTS.md` as the first line?
      Those tools read their own file instead of `AGENTS.md`, so without this
      they never see andon's rules.
@@ -185,9 +193,9 @@ When it finishes, run `adn issue ready` to see whose turn it is, and
    Answer `y` to each, or pass `--yes` to accept them all.
 2. **Connect your existing hooks**, if the repo already had git hooks in
    `.githooks/`. Init kept them, so add two lines: the commit-msg hook runs
-   `adn hook commit-msg "$1"`, and the pre-push hook runs
-   `adn verify`.
-3. **Run `adn check` and fix what it reports.** Typical first-day
+   `andon hook commit-msg "$1"`, and the pre-push hook runs
+   `andon verify`.
+3. **Run `andon check` and fix what it reports.** Typical first-day
    findings:
    - a doc names a file that has moved or been deleted: fix the doc;
    - lessons kept somewhere else, or in another format: move them to
@@ -206,15 +214,15 @@ When it finishes, run `adn issue ready` to see whose turn it is, and
 2. Set up each repo, new or existing, as above.
 3. Create the hub repo and set it up the same way. In its `AGENTS.md`, list
    the repos that make up the product and the order they release in.
-4. Use one `ANDON_TRACKER` folder for all of them. Each issue records which
+4. Give every repo the same `tracker:` (one GitHub repo, or one folder). Each issue records which
    repo it belongs to.
 
 ## Check that it worked
 
 ```text
 git config core.hooksPath    # prints: .githooks
-adn check                    # prints: check: ok
-adn audit                    # prints: audit: ok
-adn guide                    # what every agent will be told
+andon check                    # prints: check: ok
+andon audit                    # prints: audit: ok
+andon guide                    # what every agent will be told
 ```
 
