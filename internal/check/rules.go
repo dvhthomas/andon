@@ -3,8 +3,10 @@ package check
 import (
 	"fmt"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -255,18 +257,23 @@ type Trace struct {
 	CitedBy  map[string][]string // ID -> test files
 	Unknown  map[string][]string // cited ID not in the spec -> test files
 	Uncited  []string
+	Repeated map[string]int // ID heading more than one item -> how many
 	SpecFile string
 }
 
 // TraceSpec reads the spec and every test file.
 func TraceSpec(fsys fs.FS, cfg config.Config, files []string) (Trace, bool) {
 	spec := read(fsys, cfg.Spec)
-	tr := Trace{CitedBy: map[string][]string{}, Unknown: map[string][]string{}, SpecFile: cfg.Spec}
+	tr := Trace{CitedBy: map[string][]string{}, Unknown: map[string][]string{}, Repeated: map[string]int{}, SpecFile: cfg.Spec}
 	if spec == "" {
 		return tr, false
 	}
 	ids := map[string]bool{}
 	for _, m := range specHeading.FindAllStringSubmatch(spec, -1) {
+		if ids[m[1]] {
+			tr.Repeated[m[1]]++
+			continue
+		}
 		tr.IDs = append(tr.IDs, m[1])
 		ids[m[1]] = true
 	}
@@ -300,7 +307,11 @@ func SpecTrace(fsys fs.FS, cfg config.Config, files []string) []Problem {
 		return []Problem{{"spec", cfg.Spec, "missing; the standing spec says what the product must do today"}}
 	}
 	var out []Problem
-	for id, where := range tr.Unknown {
+	for _, id := range slices.Sorted(maps.Keys(tr.Repeated)) {
+		out = append(out, Problem{"spec", cfg.Spec, fmt.Sprintf("%s heads %d items; give each item its own ID, or one test citing it seems to prove them all", id, tr.Repeated[id]+1)})
+	}
+	for _, id := range slices.Sorted(maps.Keys(tr.Unknown)) {
+		where := tr.Unknown[id]
 		out = append(out, Problem{"spec", where[0], "cites " + id + ", which is not in " + cfg.Spec + "; an item there is a heading line such as `### " + id + " <title>`"})
 	}
 	return out

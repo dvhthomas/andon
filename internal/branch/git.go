@@ -159,16 +159,6 @@ func (r *Rev) ReadDir(name string) ([]fs.DirEntry, error) {
 	return out, nil
 }
 
-// Files lists every path at the revision.
-func (r *Rev) Files() []string {
-	var out []string
-	for f := range r.files {
-		out = append(out, f)
-	}
-	sort.Strings(out)
-	return out
-}
-
 type revFile struct {
 	name string
 	*bytes.Reader

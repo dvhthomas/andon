@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"go.yaml.in/yaml/v3"
@@ -32,9 +34,11 @@ type Config struct {
 	Name string `yaml:"name"`
 	// Gate is the list of commands that must all pass. Run once per tree.
 	Gate []string `yaml:"gate"`
-	// Implementation paths are what a regeneration trial deletes.
+	// Implementation paths are the product's code: the red check lays the
+	// tests over the code's starting point, and the branch rules ask a code
+	// change for a spec decision.
 	Implementation []string `yaml:"implementation"`
-	// Tests are kept in a regeneration trial and cite spec IDs.
+	// Tests cite spec IDs; a path matching both lists is a test.
 	Tests []string `yaml:"tests"`
 	// Spec is the standing spec: what the product must do today.
 	Spec string `yaml:"spec"`
@@ -181,11 +185,12 @@ func (c Config) Validate() error {
 	case len(c.Gate) == 0:
 		return fmt.Errorf("%s: gate needs at least one command", FileName)
 	case len(c.Implementation) == 0:
-		return fmt.Errorf("%s: implementation paths are required (what a regeneration deletes)", FileName)
+		return fmt.Errorf("%s: implementation paths are required (the red check and the branch rules use them to tell code from tests)", FileName)
 	case len(c.Tests) == 0:
 		return fmt.Errorf("%s: test paths are required", FileName)
 	}
-	for name, r := range c.Roles {
+	for _, name := range slices.Sorted(maps.Keys(c.Roles)) { // sorted, so the same problem is named every run
+		r := c.Roles[name]
 		switch {
 		case name == "person":
 			return fmt.Errorf("roles: person is the human and is built in; do not list it")
@@ -201,10 +206,11 @@ func (c Config) Validate() error {
 // Kind classifies a repo path.
 type Kind int
 
+// The kinds of path, from the implementation and tests patterns.
 const (
-	Other Kind = iota
-	Test
-	Implementation
+	Other          Kind = iota // neither code nor a test: docs, settings, data
+	Test                       // matches a tests pattern
+	Implementation             // matches an implementation pattern and no tests pattern
 )
 
 // KindOf classifies path. Tests win over implementation, so `*.go` and

@@ -560,12 +560,13 @@ func cmdGate(args []string) error {
 		}
 	}
 	failures := 0
-	if runErr != nil {
+	switch {
+	case runErr != nil:
 		failures = countFailures(cfg.FailureLine, r.Output) + len(checkProblems)
 		fmt.Print(r.Output)
-	} else if r.Cached {
+	case r.Cached:
 		fmt.Printf("gate: pass (cached; tree %.10s already passed)\n", r.Tree)
-	} else {
+	default:
 		fmt.Print(r.Output)
 		fmt.Printf("gate: pass (tree %.10s)\n", r.Tree)
 	}
@@ -1028,7 +1029,7 @@ func issueNew(s tracker.Backend, args []string) error {
 		}
 	}
 	warnSimilar(s, cfg.Name, strings.Join(fs.Args(), " "))
-	is, err := s.Create(func(id int) tracker.Issue {
+	is, err := s.Create(func(int) tracker.Issue {
 		return tracker.Issue{Title: strings.Join(fs.Args(), " "), Type: *typ, Repo: cfg.Name, Dir: repoDir(),
 			State: start, Parent: *parent, BlockedBy: blockers, CreatedBy: *as, Branch: *branchName, Workflow: flowHash}
 	})
@@ -1349,11 +1350,15 @@ func issueBrief(s tracker.Backend, args []string) error {
 	self, _ := os.Executable()
 	fmt.Printf("You are the %s for issue #%d.\n\n", role, id)
 	fmt.Printf("Work in: %s\n", *dir)
-	if is.Branch != "" {
+	cur, curErr := gitOut(*dir, "rev-parse", "--abbrev-ref", "HEAD")
+	switch {
+	case is.Branch != "" && curErr == nil && cur == is.Branch:
 		fmt.Printf("Branch: %s (already checked out there; commit only to it, never to the main branch)\n", is.Branch)
-	} else if cur, err := gitOut(*dir, "rev-parse", "--abbrev-ref", "HEAD"); err == nil && cur != "HEAD" && cur != mainBranch(*dir) {
+	case is.Branch != "":
+		fmt.Printf("Branch: %s, but %s is not on it. Before changing anything, run git switch %s there (if git says it is checked out elsewhere, work in that checkout instead). Commit only to %s, never to the main branch.\n", is.Branch, *dir, is.Branch, is.Branch)
+	case curErr == nil && cur != "HEAD" && cur != mainBranch(*dir):
 		fmt.Printf("Branch: none recorded yet; %s is on branch %s. If that branch is for this issue, keep working on it: andon records it on the issue when it enters %s from there. Never commit to the main branch.\n", *dir, cur, w.BuildState)
-	} else {
+	default:
 		fmt.Printf("Branch: none recorded yet. Never commit to the main branch. If you will commit, check out a branch of your own first (git switch -c issue-%d); andon records it on the issue when it enters %s from that branch. If you cannot create a branch, stop and ask the person.\n", is.ID, w.BuildState)
 	}
 	fmt.Printf("Start every shell command with this, so `adn` and the git hooks work:\n\n    export PATH=%s:$PATH ANDON_TRACKER=%s ANDON_EVIDENCE=%s\n\n",

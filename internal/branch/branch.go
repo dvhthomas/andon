@@ -101,8 +101,8 @@ func Check(cfg config.Config, commits []Commit, headFiles []string) []check.Prob
 	return out
 }
 
-// SpecRatchet: no spec item may be unproven at the tip unless it was already
-// unproven at the base. A proof may not be lost, and a new item arrives with
+// SpecRatchet reports spec items unproven at the tip that were proven at
+// the base. A proof may not be lost, and a new item arrives with
 // its test. Items unproven since adoption stay allowed until someone proves
 // them.
 func SpecRatchet(cfg config.Config, uncitedAtBase, uncitedAtHead []string) []check.Problem {
@@ -279,8 +279,8 @@ func first(v []string) string {
 	return v[0]
 }
 
-// SpecIDCollisions: spec IDs this branch adds that another open branch also
-// adds. Two features specified at once can both take the next free number;
+// SpecIDCollisions reports spec IDs this branch adds that another open
+// branch also adds. Two features specified at once can both take the next free number;
 // whichever reaches review second renumbers.
 func SpecIDCollisions(mine []string, others map[int][]string) []check.Problem {
 	var out []check.Problem

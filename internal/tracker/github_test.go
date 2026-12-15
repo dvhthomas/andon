@@ -182,7 +182,7 @@ func ghStore(t *testing.T) (GitHub, *fakeGH) {
 func TestGitHubKeepsTheSameRecordAsTheLocalTracker(t *testing.T) {
 	gh, f := ghStore(t)
 	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
-	is, err := gh.Create(func(id int) Issue {
+	is, err := gh.Create(func(int) Issue {
 		return Issue{Title: "Divide by zero is a line error", Type: "feature", Repo: "calc", State: "proposed", BlockedBy: []int{7}, Parent: 3}
 	})
 	if err != nil {

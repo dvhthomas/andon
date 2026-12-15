@@ -120,6 +120,26 @@ func TestCitationOfAnUnknownIDFails(t *testing.T) {
 	expectOne(t, fsys, "cites B-GONE-01, which is not in SPEC.md")
 }
 
+// spec: B-CHECK-04
+func TestSeveralUnknownCitationsAreReportedInTheSameOrderEveryRun(t *testing.T) {
+	fsys := healthy()
+	fsys["main_test.go"] = &fstest.MapFile{Data: []byte("// spec: B-RUN-01\n// spec: I-RATE-01\n// spec: B-ZED-01\n// spec: B-ABC-01\n// spec: B-MID-01\nfunc TestRuns(t *testing.T) {}\n")}
+	for range 20 {
+		got := problems(t, fsys)
+		if len(got) != 3 || !strings.Contains(got[0], "B-ABC-01") || !strings.Contains(got[2], "B-ZED-01") {
+			t.Fatalf("want the three unknown IDs in ID order, got %v", got)
+		}
+	}
+}
+
+// spec: B-CHECK-04
+func TestASpecItemIDIsUsedOnlyOnce(t *testing.T) {
+	fsys := healthy()
+	fsys["SPEC.md"] = &fstest.MapFile{Data: []byte("# x\n## Behaviours\n### B-RUN-01 Runs\n### B-OLD-01 Old thing\n### B-RUN-01 Runs, said again\n## Invariants\n### I-RATE-01 Limited\n")}
+	// One test citing the ID would seem to prove both items.
+	expectOne(t, fsys, "B-RUN-01 heads 2 items")
+}
+
 // spec: B-CHECK-03
 func TestANoteMayNotCiteATestThatDoesNotExist(t *testing.T) {
 	fsys := healthy()

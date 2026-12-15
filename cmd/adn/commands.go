@@ -401,14 +401,17 @@ func noArgs(name string, args []string) error {
 	return nil
 }
 
-func wrap(w *strings.Builder, text, indent string, width int) {
+// helpWidth is the column help text wraps at.
+const helpWidth = 78
+
+func wrap(w *strings.Builder, text, indent string) {
 	for i, para := range strings.Split(text, "\n\n") {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
 		line := indent
 		for word := range strings.FieldsSeq(para) {
-			if len(line) > len(indent) && len(line)+1+len(word) > width {
+			if len(line) > len(indent) && len(line)+1+len(word) > helpWidth {
 				fmt.Fprintln(w, line)
 				line = indent
 			}
@@ -441,14 +444,14 @@ func helpText(c command) string {
 	var b strings.Builder
 	w := &b
 	fmt.Fprintf(w, "adn %s %s\n\n", c.Name, c.Synopsis)
-	wrap(w, strings.ToUpper(c.Summary[:1])+c.Summary[1:]+".", "", 78)
+	wrap(w, strings.ToUpper(c.Summary[:1])+c.Summary[1:]+".", "")
 	fmt.Fprintln(w)
-	wrap(w, c.About, "", 78)
+	wrap(w, c.About, "")
 	if len(c.Args) > 0 {
 		fmt.Fprintln(w, "\nArguments:")
 		for _, a := range c.Args {
 			fmt.Fprintf(w, "  %s\n", a.Name)
-			wrap(w, a.Doc, "      ", 78)
+			wrap(w, a.Doc, "      ")
 		}
 	}
 	if c.Flags != nil {
@@ -464,20 +467,20 @@ func helpText(c command) string {
 			if f.DefValue != "" && f.DefValue != "0" && f.DefValue != "false" {
 				usage += " Default: " + f.DefValue + "."
 			}
-			wrap(w, usage, "      ", 78)
+			wrap(w, usage, "      ")
 		})
 	}
 	if len(c.Env) > 0 {
 		fmt.Fprintln(w, "\nEnvironment:")
 		for _, e := range c.Env {
 			fmt.Fprintf(w, "  %s\n", e)
-			wrap(w, envDoc(e), "      ", 78)
+			wrap(w, envDoc(e), "      ")
 		}
 	}
 	fmt.Fprintln(w, "\nExamples:")
 	for _, e := range c.Examples {
 		fmt.Fprintf(w, "  %s\n", e.Cmd)
-		wrap(w, e.Says, "      ", 78)
+		wrap(w, e.Says, "      ")
 	}
 	return b.String()
 }
@@ -499,7 +502,7 @@ func usageText() string {
 	b.WriteString("\nEnvironment:\n")
 	for _, e := range envDocs {
 		fmt.Fprintf(&b, "  %s\n", e.Name)
-		wrap(&b, e.Doc, "      ", 78)
+		wrap(&b, e.Doc, "      ")
 	}
 	return b.String()
 }

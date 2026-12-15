@@ -489,7 +489,7 @@ func chdir(t *testing.T, dir string) {
 
 // spec: B-VERSION-01
 func TestABuildFromSourceSaysDev(t *testing.T) {
-	out := captureStdout(t, func() error { return cmdVersion() })
+	out := captureStdout(t, cmdVersion)
 	if strings.TrimSpace(out) != "adn dev" {
 		t.Fatalf("got %q", out)
 	}

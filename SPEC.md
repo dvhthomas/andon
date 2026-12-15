@@ -200,13 +200,11 @@ when it is not `main` (a fresh `git init` may give `master`), so rebase, the
 red check and merge readiness compare against the branch that exists.
 
 ### B-BRIEF-01 A brief never promises a branch it does not name
-When an issue has a branch, the brief names it. When it has none, the brief
+When an issue has a branch, the brief names it, sends the agent to the
+checkout that has it, and says to switch to it when that checkout is on
+another branch. When it has none, the brief
 says so and tells the agent not to commit to the main branch but to stop and
 ask the person for one.
-
-### B-VERSION-01 The binary says which version it is
-`adn version` prints the version the binary was released as, and the
-commit it was built from. A build from source without them says `dev`.
 
 ### B-TRACK-01 Issues can live on GitHub, written only by andon
 With `ANDON_TRACKER=github:OWNER/REPO`, each issue is a GitHub issue

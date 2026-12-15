@@ -101,3 +101,41 @@ workflow:
 		t.Fatalf("got %v", err)
 	}
 }
+
+// spec: B-CONFIG-01
+func TestEachMissingSettingIsNamedSoThePersonCanFixIt(t *testing.T) {
+	ok := Config{Name: "x", Gate: []string{"true"}, Implementation: []string{"*.go"}, Tests: []string{"*_test.go"}}
+	role := func(instr string, write ...string) Role { return Role{Instructions: instr, Write: write} }
+	for _, tc := range []struct {
+		name string
+		edit func(*Config)
+		want string // "" means valid
+	}{
+		{"complete", func(*Config) {}, ""},
+		{"no name", func(c *Config) { c.Name = "" }, "name is required"},
+		{"no gate", func(c *Config) { c.Gate = nil }, "gate needs at least one command"},
+		{"no implementation", func(c *Config) { c.Implementation = nil }, "implementation paths are required (the red check and the branch rules use them"},
+		{"no tests", func(c *Config) { c.Tests = nil }, "test paths are required"},
+		{"person listed as a role", func(c *Config) { c.Roles = map[string]Role{"person": role("p.md", "**")} }, "person is the human and is built in"},
+		{"role with no instructions", func(c *Config) { c.Roles = map[string]Role{"designer": role("", "docs/**")} }, "designer needs an instructions file"},
+		{"role with no lane", func(c *Config) { c.Roles = map[string]Role{"designer": role("d.md")} }, "designer needs at least one pattern under write"},
+		// Several bad roles: the same one is named on every run.
+		{"several bad roles", func(c *Config) {
+			c.Roles = map[string]Role{"zeta": role(""), "alpha": role(""), "mid": role("")}
+		}, "roles: alpha needs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 20 { // map order differs between runs; the answer must not
+				c := ok
+				tc.edit(&c)
+				err := c.Validate()
+				if tc.want == "" && err != nil {
+					t.Fatalf("a complete config was refused: %v", err)
+				}
+				if tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+					t.Fatalf("want an error containing %q, got %v", tc.want, err)
+				}
+			}
+		})
+	}
+}

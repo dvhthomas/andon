@@ -12,7 +12,7 @@ func TestConcurrentCreatesGetDistinctIDs(t *testing.T) {
 	var wg sync.WaitGroup
 	for range n {
 		wg.Go(func() {
-			if _, err := s.Create(func(id int) Issue { return Issue{Title: "x", State: "proposed"} }); err != nil {
+			if _, err := s.Create(func(int) Issue { return Issue{Title: "x", State: "proposed"} }); err != nil {
 				t.Error(err)
 			}
 		})

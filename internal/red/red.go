@@ -32,10 +32,7 @@ func Run(dir, base string, testFiles []string, cmds []string) (Result, error) {
 	if len(testFiles) == 0 {
 		return r, nil
 	}
-	key, err := cacheKey(dir, base, testFiles, cmds)
-	if err != nil {
-		return r, err
-	}
+	key := cacheKey(dir, base, testFiles, cmds)
 	common, err := gitOut(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return r, err
@@ -133,7 +130,7 @@ func overlay(dir, tmp, f string) error {
 	return os.WriteFile(dst, body, 0o644)
 }
 
-func cacheKey(dir, base string, files, cmds []string) (string, error) {
+func cacheKey(dir, base string, files, cmds []string) string {
 	h := sha256.New()
 	h.Write([]byte(base + "\n"))
 	for _, f := range files {
@@ -141,7 +138,7 @@ func cacheKey(dir, base string, files, cmds []string) (string, error) {
 		h.Write([]byte(f + " " + blob + "\n"))
 	}
 	h.Write([]byte(strings.Join(cmds, "\x00") + "\n"))
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func gitOut(dir string, args ...string) (string, error) {

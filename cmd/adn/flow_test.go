@@ -1,0 +1,329 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/dvhthomas/andon/internal/config"
+	"github.com/dvhthomas/andon/internal/tracker"
+)
+
+// commitMsg commits files with a whole message, bypassing the hooks, so a
+// test can give a commit exactly the trailers it wants.
+func commitMsg(t *testing.T, msg string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		mustWrite(t, name, body)
+	}
+	mustGit(t, ".", "add", "-A")
+	if _, err := gitOut(".", "commit", "-q", "--no-verify", "-m", msg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// featureBranch makes branch name off main: a tester's test, then a
+// developer's fix the test needs, with the trailers the branch rules ask for
+// unless the developer's message is given.
+func featureBranch(t *testing.T, name, devMsg string) {
+	t.Helper()
+	mustGit(t, ".", "switch", "-q", "-c", name, "main")
+	commitMsg(t, "test\n\nRole: tester", map[string]string{name + "_test.go": "package x\n"})
+	if devMsg == "" {
+		devMsg = "fix\n\nSpec: none - a lab change with no new behaviour\nCompound: none - nothing new was learned here\nRole: developer"
+	}
+	commitMsg(t, devMsg, map[string]string{"impl.go": "package x\n\n// fixed by " + name + "\n"})
+}
+
+// reviewLab is a repo whose red check passes for any branch that touches
+// impl.go, a tracker, and an issue in reviewing on branch name.
+func reviewLab(t *testing.T, name, devMsg string) (tracker.Backend, tracker.Issue) {
+	t.Helper()
+	labRepo(t)
+	cfg, _ := os.ReadFile(config.FileName)
+	commitAs(t, "person", map[string]string{config.FileName: string(cfg) + "\nred: [\"grep -q fixed impl.go\"]\n"})
+	featureBranch(t, name, devMsg)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_EVIDENCE", t.TempDir())
+	s, err := store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	is, err := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: name, Type: "feature", Repo: "x", Dir: ".", State: "proposed", Branch: name}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putIn(t, s, is.ID, "reviewing")
+	return s, is
+}
+
+// toMergeReady runs the gate, as the reviewer does (a pass is recorded on
+// the issue only while building), and makes the move.
+func toMergeReady(t *testing.T, s tracker.Backend, id int) error {
+	t.Helper()
+	ev := filepath.Join(t.TempDir(), "gate.txt")
+	n := strconv.Itoa(id)
+	captureStdout(t, func() error { return cmdGate([]string{"--out", ev}) })
+	var err error
+	captureStdout(t, func() error {
+		err = issueMove(s, []string{n, "merge-ready", "--as", "reviewer", "--evidence", ev})
+		return nil
+	})
+	return err
+}
+
+// spec: B-BRANCH-05
+// spec: B-GRAPH-06
+func TestMergeReadyChecksTheBranchAgainstMainAndOtherWork(t *testing.T) {
+	t.Run("a branch that keeps the rules and contains main moves", func(t *testing.T) {
+		s, is := reviewLab(t, "feat", "")
+		if err := toMergeReady(t, s, is.ID); err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		if got, _ := s.Get(is.ID); got.State != "merge-ready" {
+			t.Fatalf("state is %s", got.State)
+		}
+	})
+	t.Run("a branch behind main is sent to rebase", func(t *testing.T) {
+		s, is := reviewLab(t, "feat", "")
+		mustGit(t, ".", "switch", "-q", "main")
+		commitAs(t, "person", map[string]string{"notes.txt": "main moved on\n"})
+		mustGit(t, ".", "switch", "-q", "feat")
+		err := toMergeReady(t, s, is.ID)
+		if err == nil || !strings.Contains(err.Error(), "does not contain the tip of main") {
+			t.Fatalf("want a rebase refusal, got %v", err)
+		}
+	})
+	t.Run("a branch that breaks the branch rules stays in review", func(t *testing.T) {
+		s, is := reviewLab(t, "feat", "fix\n\nRole: developer")
+		err := toMergeReady(t, s, is.ID)
+		if err == nil || !strings.Contains(err.Error(), "`adn branch` has") {
+			t.Fatalf("want a branch-rules refusal, got %v", err)
+		}
+		if got, _ := s.Get(is.ID); got.State != "reviewing" {
+			t.Fatalf("a refused move changed the state to %s", got.State)
+		}
+	})
+	t.Run("a branch that changes what another waiting branch changes merges second", func(t *testing.T) {
+		s, first := reviewLab(t, "first", "")
+		if err := toMergeReady(t, s, first.ID); err != nil {
+			t.Fatalf("first branch refused: %v", err)
+		}
+		featureBranch(t, "second", "")
+		second, err := s.Create(func(int) tracker.Issue {
+			return tracker.Issue{Title: "second", Type: "feature", Repo: "x", Dir: ".", State: "proposed", Branch: "second"}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		putIn(t, s, second.ID, "reviewing")
+		err = toMergeReady(t, s, second.ID)
+		if err == nil || !strings.Contains(err.Error(), "also changes impl.go") || !strings.Contains(err.Error(), "merges first") {
+			t.Fatalf("want an overlap refusal naming the shared file, got %v", err)
+		}
+	})
+}
+
+// spec: B-CHECK-04
+// spec: B-CTX-01
+// spec: B-AUDIT-02
+func TestTheRepoCommandsReportOnARealRepo(t *testing.T) {
+	labRepo(t)
+	adoptHere(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	mustWrite(t, "SPEC.md", "# x\n## Behaviours\n### B-RUN-01 Runs\n### B-NEW-01 Not yet proven\n")
+	mustWrite(t, "impl_test.go", "package x\n\n// spec: B-RUN-01\n")
+
+	if out := captureStdout(t, func() error { return run([]string{"check"}) }); out != "check: ok\n" {
+		t.Errorf("check on a healthy repo printed %q", out)
+	}
+	spec := captureStdout(t, func() error { return run([]string{"spec"}) })
+	for _, want := range []string{"proven    B-RUN-01", "impl_test.go", "UNPROVEN  B-NEW-01", "1 of 2 proven"} {
+		if !strings.Contains(spec, want) {
+			t.Errorf("spec output lacks %q:\n%s", want, spec)
+		}
+	}
+	if ctx := captureStdout(t, func() error { return run([]string{"context", "impl.go"}) }); !strings.Contains(ctx, "AGENTS.md") {
+		t.Errorf("context for a path does not start from AGENTS.md:\n%s", ctx)
+	}
+	if out := captureStdout(t, func() error { return run([]string{"audit"}) }); out != "audit: ok\n" {
+		t.Errorf("audit of a clean history printed %q", out)
+	}
+	commitAs(t, "", map[string]string{"impl.go": "package x\n\n// unsigned\n"})
+	var err error
+	out := captureStdout(t, func() error { err = run([]string{"audit"}); return nil })
+	if err == nil || !strings.Contains(out, "no Role: trailer") {
+		t.Errorf("audit passed a commit with no role (err %v):\n%s", err, out)
+	}
+}
+
+// spec: B-BRANCH-01
+// spec: B-BRANCH-02
+// spec: B-AUDIT-03
+func TestVerifyRunsTheGateOnlyOnABranchThatKeepsTheRules(t *testing.T) {
+	labRepo(t)
+	adoptHere(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	featureBranch(t, "good", "")
+	if out := captureStdout(t, func() error { return run([]string{"verify"}) }); !strings.Contains(out, "gate: pass") {
+		t.Fatalf("verify on a good branch did not pass the gate:\n%s", out)
+	}
+	featureBranch(t, "bad", "fix\n\nRole: developer")
+	var err error
+	out := captureStdout(t, func() error { err = run([]string{"verify"}); return nil })
+	if err == nil {
+		t.Fatalf("verify passed a branch with no spec decision or Compound line:\n%s", out)
+	}
+	for _, want := range []string{"changes implementation but no spec", "no `Compound:` trailer"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("verify output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "gate:") {
+		t.Errorf("verify ran the gate although the branch rules failed:\n%s", out)
+	}
+}
+
+// spec: B-BRANCH-06
+func TestRebaseRunsOnAnIssueBranchOnly(t *testing.T) {
+	labRepo(t)
+	if err := run([]string{"rebase"}); err == nil || !strings.Contains(err.Error(), "rebase runs on an issue's branch") {
+		t.Fatalf("rebase on main: want a refusal, got %v", err)
+	}
+	featureBranch(t, "feat", "")
+	mustGit(t, ".", "switch", "-q", "main")
+	commitAs(t, "person", map[string]string{"notes.txt": "main moved on\n"})
+	mustGit(t, ".", "switch", "-q", "feat")
+	out := captureStdout(t, func() error { return run([]string{"rebase"}) })
+	if !strings.Contains(out, "rebased onto main") {
+		t.Fatalf("rebase printed %q", out)
+	}
+	if _, err := gitOut(".", "merge-base", "--is-ancestor", "main", "HEAD"); err != nil {
+		t.Fatal("after rebase the branch does not contain main")
+	}
+}
+
+// spec: B-GRAPH-03
+func TestIssueListShowsEveryIssueAndReadyShowsWhoseTurn(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_EVIDENCE", t.TempDir())
+	s, err := store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := captureStdout(t, func() error { return run([]string{"issue", "ready"}) }); !strings.Contains(out, "nothing is ready") {
+		t.Errorf("ready with no issues printed %q", out)
+	}
+	a := newIssue(t, s, "add the export button")
+	b := newIssue(t, s, "fix the crash on save")
+	putIn(t, s, b.ID, "approved")
+
+	list := captureStdout(t, func() error { return run([]string{"issue", "list"}) })
+	for _, want := range []string{"#" + strconv.Itoa(a.ID) + " [proposed]", "#" + strconv.Itoa(b.ID) + " [approved]"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("list lacks %q:\n%s", want, list)
+		}
+	}
+	ready := captureStdout(t, func() error { return run([]string{"issue", "ready"}) })
+	for _, want := range []string{"pm:", "add the export button", "architect:", "fix the crash on save"} {
+		if !strings.Contains(ready, want) {
+			t.Errorf("ready lacks %q:\n%s", want, ready)
+		}
+	}
+}
+
+// spec: B-BUG-01
+// spec: B-GRAPH-02
+func TestEvidenceIsCheckedBeforeAMoveIsMade(t *testing.T) {
+	labRepo(t)
+	mustWrite(t, "SPEC.md", "# x\n## Behaviours\n### B-RUN-01 Runs\n")
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_EVIDENCE", t.TempDir())
+	s, err := store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bug, err := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "crash on save", Type: "bug", Repo: "x", Dir: ".", State: "reported"}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := strconv.Itoa(bug.ID)
+	move := func(args ...string) error {
+		var err error
+		captureStdout(t, func() error { err = issueMove(s, append([]string{n}, args...)); return nil })
+		return err
+	}
+	if err := move("reproducing", "--as", "tester"); err != nil {
+		t.Fatal(err)
+	}
+	empty := filepath.Join(t.TempDir(), "empty.txt")
+	mustWrite(t, empty, "  \n")
+	if err := move("cited", "--as", "tester", "--evidence", empty); err == nil || !strings.Contains(err.Error(), "is empty") {
+		t.Fatalf("an empty evidence file: want a refusal, got %v", err)
+	}
+	failing := filepath.Join(t.TempDir(), "failing.txt")
+	mustWrite(t, failing, "--- FAIL: TestSave\n")
+	if err := move("cited", "--as", "tester", "--evidence", failing); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := move("approved", "--as", "pm", "--spec", "B-GONE-01"); err == nil || !strings.Contains(err.Error(), "B-GONE-01 is not in SPEC.md") {
+		t.Fatalf("a spec item that does not exist: want a refusal, got %v", err)
+	}
+	lab, _ := os.Getwd()
+	chdir(t, t.TempDir())
+	mustGit(t, ".", "init", "-q", "-b", "main")
+	mustWrite(t, config.FileName, "name: elsewhere\ngate: [\"true\"]\nimplementation: [\"*.go\"]\ntests: [\"*_test.go\"]\n")
+	if err := move("approved", "--as", "pm", "--spec", "B-RUN-01"); err == nil || !strings.Contains(err.Error(), "is for x; this is elsewhere") {
+		t.Fatalf("a spec item checked in another repo: want a refusal, got %v", err)
+	}
+	chdir(t, lab)
+	if err := move("approved", "--as", "pm", "--spec", "B-RUN-01"); err != nil {
+		t.Fatalf("the spec item the bug breaks was refused: %v", err)
+	}
+	got, _ := s.Get(bug.ID)
+	if last := got.History[len(got.History)-1]; got.State != "approved" || last.EvidenceHash == "" {
+		t.Fatalf("the move did not record the spec as evidence: state %s, %+v", got.State, last)
+	}
+}
+
+// spec: B-BRIEF-01
+func TestABriefSendsTheAgentToWhereTheBranchIs(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	s, err := store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab, _ := os.Getwd()
+	mustGit(t, ".", "branch", "feat")
+	is, err := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: lab, State: "proposed", Branch: "feat"}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := strconv.Itoa(is.ID)
+
+	// The branch exists but no checkout has it: the agent must switch to it.
+	out := captureStdout(t, func() error { return issueBrief(s, []string{n}) })
+	if strings.Contains(out, "already checked out") || !strings.Contains(out, "git switch feat") {
+		t.Fatalf("the brief claims a branch is checked out when the checkout is on main:\n%s", out)
+	}
+
+	// Checked out in a worktree of its own: the brief points there.
+	wt := filepath.Join(t.TempDir(), "feat-wt")
+	mustGit(t, ".", "worktree", "add", "-q", wt, "feat")
+	wt = resolve(wt)
+	out = captureStdout(t, func() error { return issueBrief(s, []string{n}) })
+	if !strings.Contains(out, "Work in: "+wt+"\n") || !strings.Contains(out, "already checked out there") {
+		t.Fatalf("the brief does not send the agent to the worktree %s:\n%s", wt, out)
+	}
+}

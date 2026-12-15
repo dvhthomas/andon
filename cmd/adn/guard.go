@@ -118,8 +118,8 @@ func resolve(path string) string {
 	path = filepath.Clean(path)
 	var rest []string
 	for dir := path; ; dir = filepath.Dir(dir) {
-		if real, err := filepath.EvalSymlinks(dir); err == nil {
-			return filepath.Join(append([]string{real}, rest...)...)
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(append([]string{resolved}, rest...)...)
 		}
 		if filepath.Dir(dir) == dir {
 			return path
