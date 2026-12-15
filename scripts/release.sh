@@ -26,7 +26,10 @@ if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
 fi
 
 go build -o bin/adn ./cmd/adn
-bin/adn gate
+# The git hooks run adn too; use the one just built.
+PATH="$PWD/bin:$PATH"
+export PATH
+adn gate
 
 git tag -a "$version" -m "andon $version"
 git push origin main "$version"
