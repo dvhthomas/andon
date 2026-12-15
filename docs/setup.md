@@ -101,7 +101,7 @@ go install github.com/dvhthomas/andon/cmd/andon@latest
 ```
 
 Up to v0.1.4 the command was called `adn`. A repo set up then has hooks that
-call `adn`, and `ANDON_TRACKER` was required. To move it to v0.1.5, change
+call `adn`, and `ANDON_TRACKER` was required. To move it to v0.2.0, change
 `adn` to `andon` in `.githooks/commit-msg` and `.githooks/pre-push`, add
 `tracker: "github:OWNER/REPO"` (or a folder) to `andon.yaml` if you used one,
 and commit those as the person.
