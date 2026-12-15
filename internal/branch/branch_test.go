@@ -1,0 +1,214 @@
+package branch
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/dvhthomas/andon/internal/config"
+)
+
+func cfg() config.Config {
+	c := config.Defaults()
+	c.Name = "x"
+	c.Gate = []string{"true"}
+	c.Implementation = []string{"*.go", "templates/**"}
+	c.Tests = []string{"*_test.go"}
+	return c
+}
+
+func commit(hash, role string, trailers map[string][]string, files ...string) Commit {
+	if trailers == nil {
+		trailers = map[string][]string{}
+	}
+	if role != "" {
+		trailers["Role"] = []string{role}
+	}
+	return Commit{Hash: hash + "0000000", Subject: "s", Trailers: trailers, Files: files}
+}
+
+func msgs(cfg config.Config, cs []Commit, head []string) []string {
+	var out []string
+	for _, p := range Check(cfg, cs, head) {
+		out = append(out, p.String())
+	}
+	return out
+}
+
+// The normal shape of a feature: PM edits the spec, developer writes code
+// and tests, the change names the note it added.
+func good() ([]Commit, []string) {
+	return []Commit{
+		commit("a", "pm", nil, "SPEC.md"),
+		commit("b", "developer", nil, "main.go", "main_test.go"),
+		commit("c", "developer", map[string][]string{"Compound": {"docs/knowledge/x.md"}}, "docs/knowledge/x.md"),
+	}, []string{
+		"SPEC.md", "main.go", "main_test.go", "docs/knowledge/x.md",
+	}
+}
+
+// spec: B-BRANCH-01
+func TestAFeatureBuiltInTheRightOrderPasses(t *testing.T) {
+	cs, head := good()
+	if got := msgs(cfg(), cs, head); len(got) != 0 {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// spec: B-LANE-01
+func TestEachRoleStaysInItsLane(t *testing.T) {
+	c := cfg()
+	cases := []struct {
+		role, path string
+		want       bool
+	}{
+		{"pm", "SPEC.md", true},
+		{"pm", "main.go", false},
+		{"developer", "main.go", true},
+		{"developer", "SPEC.md", false},
+		{"developer", "specs/001-x/spec.md", false},
+		{"developer", "specs/001-x/tasks.md", true},
+		{"architect", "specs/001-x/plan.md", true},
+		{"architect", "main.go", false},
+		{"tester", "main_test.go", true},
+		{"tester", "main.go", false},
+		{"tester", ".specify/bugs/b/assessment.md", true},
+		{"reviewer", "main.go", false},
+		{"reviewer", "docs/knowledge/x.md", true},
+		{"developer", "andon.json", false},
+		{"developer", ".githooks/pre-push", false},
+		{"person", "andon.json", true},
+		{"developer", "andon.yaml", false},
+		{"tester", "andon/roles/tester.md", false},
+		{"person", "andon.yaml", true},
+	}
+	for _, tc := range cases {
+		if got := MayWrite(c, tc.role, tc.path); got != tc.want {
+			t.Errorf("MayWrite(%s, %s) = %v, want %v", tc.role, tc.path, got, tc.want)
+		}
+	}
+}
+
+// spec: B-LANE-01
+func TestCommitOutsideItsLaneFails(t *testing.T) {
+	cs, head := good()
+	cs[0].Files = append(cs[0].Files, "main.go")
+	got := msgs(cfg(), cs, head)
+	if len(got) != 1 || !strings.Contains(got[0], "pm may not write main.go") {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// spec: B-LANE-01
+func TestCommitWithoutARoleFails(t *testing.T) {
+	cs, head := good()
+	delete(cs[1].Trailers, "Role")
+	got := msgs(cfg(), cs, head)
+	if len(got) != 1 || !strings.Contains(got[0], "no Role: trailer") {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// spec: B-BRANCH-01
+func TestCodeChangeWithoutASpecDecisionFails(t *testing.T) {
+	cs, head := good()
+	cs = cs[1:]
+	got := msgs(cfg(), cs, head)
+	if len(got) != 1 || !strings.Contains(got[0], "changes implementation but no spec") {
+		t.Fatalf("got %v", got)
+	}
+	cs[0].Trailers["Spec"] = []string{"none — renames a private helper only"}
+	if got := msgs(cfg(), cs, head); len(got) != 0 {
+		t.Fatalf("a reasoned Spec: none should pass, got %v", got)
+	}
+}
+
+// spec: B-BRANCH-02
+func TestCodeChangeWithoutACompoundDeclarationFails(t *testing.T) {
+	cs, head := good()
+	cs = cs[:2]
+	got := msgs(cfg(), cs, head)
+	if len(got) != 1 || !strings.Contains(got[0], "no `Compound:` trailer") {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// spec: B-BRANCH-02
+func TestCompoundMustNameARecordThisBranchChanged(t *testing.T) {
+	cs, head := good()
+	cs[2].Files = nil
+	got := msgs(cfg(), cs, head)
+	if len(got) != 1 || !strings.Contains(got[0], "was not added or changed by this branch") {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// spec: B-BRANCH-02
+func TestCompoundNoneNeedsARealReason(t *testing.T) {
+	cs, head := good()
+	cs[2] = commit("c", "developer", map[string][]string{"Compound": {"none — n/a"}})
+	got := msgs(cfg(), cs, head)
+	if len(got) != 1 || !strings.Contains(got[0], "at least three words") {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// spec: B-BRANCH-02
+func TestDocsOnlyBranchNeedsNoSpecOrCompound(t *testing.T) {
+	cs := []Commit{commit("a", "reviewer", nil, "docs/ops/run.md")}
+	if got := msgs(cfg(), cs, []string{"docs/ops/run.md"}); len(got) != 0 {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// spec: I-SPEC-01
+func TestAProofMayNotBeLostAndANewItemNeedsATest(t *testing.T) {
+	c := cfg()
+	if got := SpecRatchet(c, []string{"B-OLD-01"}, []string{"B-OLD-01"}); len(got) != 0 {
+		t.Fatalf("an item unproven since adoption failed: %v", got)
+	}
+	got := SpecRatchet(c, []string{"B-OLD-01"}, []string{"B-OLD-01", "B-NEW-01", "B-WAS-01"})
+	if len(got) != 2 {
+		t.Fatalf("want the new item and the lost proof reported, got %v", got)
+	}
+	if got := SpecRatchet(c, []string{"B-OLD-01"}, nil); len(got) != 0 {
+		t.Fatalf("proving an old item failed: %v", got)
+	}
+}
+
+// spec: B-BRANCH-03
+func TestCompoundNoneOnlyIsTheBranchAsAWhole(t *testing.T) {
+	none := Commit{Trailers: map[string][]string{"Compound": {"none — nothing here at all"}}}
+	named := Commit{Trailers: map[string][]string{"Compound": {"docs/knowledge/x.md"}}}
+	if !CompoundNoneOnly([]Commit{none}) || CompoundNoneOnly([]Commit{none, named}) || CompoundNoneOnly(nil) {
+		t.Fatal("CompoundNoneOnly misread the branch")
+	}
+}
+
+// spec: B-GRAPH-07
+func TestTwoBranchesMayNotAddTheSameSpecID(t *testing.T) {
+	mine := []string{"B-EVAL-06", "B-EVAL-07"}
+	others := map[int][]string{3: {"B-EVAL-06", "B-EVAL-08"}, 4: {"B-API-03"}}
+	got := SpecIDCollisions(mine, others)
+	if len(got) != 1 || !strings.Contains(got[0].Msg, "B-EVAL-06") || !strings.Contains(got[0].Msg, "#3") {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// spec: I-PERSON-02
+func TestAPersonCommitToTheSettingsThatSkippedTheHookIsFound(t *testing.T) {
+	cfg := config.Defaults()
+	person := map[string][]string{"Role": {"person"}}
+	confirmed := map[string][]string{"Role": {"person"}, ConfirmedTrailer: {"at a terminal"}}
+	before := Commit{Hash: "aaaaaaaa", Subject: "before the hook asked", Trailers: person, Files: []string{"andon.yaml"}}
+	asked := Commit{Hash: "bbbbbbbb", Subject: "confirmed", Trailers: confirmed, Files: []string{"andon.yaml"}}
+	code := Commit{Hash: "cccccccc", Subject: "code only", Trailers: person, Files: []string{"main.go"}}
+	skipped := Commit{Hash: "dddddddd", Subject: "skipped", Trailers: person, Files: []string{"main.go", "andon/roles/tester.md"}}
+
+	if p := Audit(cfg, []Commit{before, code}); len(p) != 0 {
+		t.Fatalf("before any commit was confirmed, there is nothing to hold history to: %v", p)
+	}
+	p := Audit(cfg, []Commit{before, asked, code, skipped})
+	if len(p) != 1 || p[0].Path != "ddddddd" || !strings.Contains(p[0].Msg, "andon/roles/tester.md") || strings.Contains(p[0].Msg, "main.go") {
+		t.Fatalf("want one finding, for the skipped commit's settings file: %v", p)
+	}
+}

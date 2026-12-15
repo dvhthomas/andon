@@ -1,0 +1,258 @@
+package branch
+
+import (
+	"bytes"
+	"fmt"
+	"io/fs"
+	"os/exec"
+	"path"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Read returns the commits in base..HEAD of the repo at dir, oldest first.
+// An empty base means every commit.
+func Read(dir, base string) ([]Commit, error) {
+	rng := "HEAD"
+	if base != "" {
+		rng = base + "..HEAD"
+	}
+	out, err := git(dir, "log", "--reverse", "--format=%H%x1f%s%x1f%(trailers:unfold,only)%x1e", rng)
+	if err != nil {
+		return nil, err
+	}
+	var commits []Commit
+	for rec := range strings.SplitSeq(out, "\x1e") {
+		rec = strings.TrimSpace(rec)
+		if rec == "" {
+			continue
+		}
+		parts := strings.SplitN(rec, "\x1f", 3)
+		if len(parts) < 3 {
+			return nil, fmt.Errorf("unexpected git log record %q", rec)
+		}
+		c := Commit{Hash: parts[0], Subject: parts[1], Trailers: parseTrailers(parts[2])}
+		files, err := git(dir, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", c.Hash)
+		if err != nil {
+			return nil, err
+		}
+		c.Files = strings.Fields(files)
+		commits = append(commits, c)
+	}
+	return commits, nil
+}
+
+// Added returns, for each non-merge commit in base..HEAD, the lines it adds
+// to each file: hash -> path -> text. An empty base means every commit.
+func Added(dir, base string) (map[string]map[string]string, error) {
+	rng := "HEAD"
+	if base != "" {
+		rng = base + "..HEAD"
+	}
+	out, err := git(dir, "log", "-p", "-U0", "--no-merges", "--no-ext-diff", "--no-color", "--format=%x1e%H", rng)
+	if err != nil {
+		return nil, err
+	}
+	all := map[string]map[string]string{}
+	for rec := range strings.SplitSeq(out, "\x1e") {
+		hash, body, ok := strings.Cut(strings.TrimLeft(rec, "\n"), "\n")
+		if !ok || hash == "" {
+			continue
+		}
+		files := map[string]string{}
+		file := ""
+		for line := range strings.SplitSeq(body, "\n") {
+			switch {
+			case strings.HasPrefix(line, "+++ "):
+				file = strings.TrimPrefix(strings.TrimPrefix(line, "+++ "), "b/")
+			case strings.HasPrefix(line, "+") && file != "" && file != "/dev/null":
+				files[file] += line[1:] + "\n"
+			}
+		}
+		all[hash] = files
+	}
+	return all, nil
+}
+
+// HeadFiles lists the files tracked at HEAD.
+func HeadFiles(dir string) ([]string, error) {
+	out, err := git(dir, "ls-tree", "-r", "--name-only", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
+
+func parseTrailers(s string) map[string][]string {
+	t := map[string][]string{}
+	for line := range strings.SplitSeq(s, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		t[k] = append(t[k], v)
+	}
+	return t
+}
+
+func git(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, out)
+	}
+	return string(out), nil
+}
+
+// Rev is a read-only fs.FS over the files of one git revision, so the same
+// checks can run on a branch's base and its head without a checkout.
+type Rev struct {
+	Dir, Rev string
+	files    map[string]bool
+}
+
+// OpenRev lists the files at rev.
+func OpenRev(dir, rev string) (*Rev, error) {
+	out, err := git(dir, "ls-tree", "-r", "--name-only", rev)
+	if err != nil {
+		return nil, err
+	}
+	r := &Rev{Dir: dir, Rev: rev, files: map[string]bool{}}
+	for f := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		if f != "" {
+			r.files[f] = true
+		}
+	}
+	return r, nil
+}
+
+// Open implements fs.FS for files and the root directory.
+func (r *Rev) Open(name string) (fs.File, error) {
+	if name == "." {
+		return &revDir{r: r}, nil
+	}
+	if !r.files[name] {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	cmd := exec.Command("git", "show", r.Rev+":"+name)
+	cmd.Dir = r.Dir
+	data, err := cmd.Output()
+	if err != nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
+	}
+	return &revFile{name: name, Reader: bytes.NewReader(data), size: int64(len(data))}, nil
+}
+
+// ReadDir lets fs.WalkDir list every file at the revision from the root.
+func (r *Rev) ReadDir(name string) ([]fs.DirEntry, error) {
+	if name != "." {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrNotExist}
+	}
+	var out []fs.DirEntry
+	for f := range r.files {
+		out = append(out, revEntry(f))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name() < out[j].Name() })
+	return out, nil
+}
+
+// Files lists every path at the revision.
+func (r *Rev) Files() []string {
+	var out []string
+	for f := range r.files {
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
+}
+
+type revFile struct {
+	name string
+	*bytes.Reader
+	size int64
+}
+
+func (f *revFile) Stat() (fs.FileInfo, error) { return revInfo{path.Base(f.name), f.size}, nil }
+func (f *revFile) Close() error               { return nil }
+
+type revDir struct{ r *Rev }
+
+func (d *revDir) Stat() (fs.FileInfo, error) { return revInfo{".", 0}, nil }
+func (d *revDir) Read([]byte) (int, error)   { return 0, fmt.Errorf("is a directory") }
+func (d *revDir) Close() error               { return nil }
+
+type revInfo struct {
+	name string
+	size int64
+}
+
+func (i revInfo) Name() string       { return i.name }
+func (i revInfo) Size() int64        { return i.size }
+func (i revInfo) Mode() fs.FileMode  { return 0o444 }
+func (i revInfo) ModTime() time.Time { return time.Time{} }
+func (i revInfo) IsDir() bool        { return i.name == "." }
+func (i revInfo) Sys() any           { return nil }
+
+type revEntry string
+
+func (e revEntry) Name() string               { return string(e) }
+func (e revEntry) IsDir() bool                { return false }
+func (e revEntry) Type() fs.FileMode          { return 0 }
+func (e revEntry) Info() (fs.FileInfo, error) { return revInfo{string(e), 0}, nil }
+
+// Base resolves what a branch is compared against: an explicit base, else
+// the merge-base with the main branch, else the commit the repo adopted
+// andon at (so history from before adoption is not judged), else "" for
+// all history. When HEAD is the main branch itself, the adoption commit is
+// used.
+func Base(dir, explicit, mainBranch, adoptedAt string) (string, error) {
+	if explicit != "" {
+		return explicit, nil
+	}
+	head, err := git(dir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if mb, err := git(dir, "merge-base", "HEAD", mainBranch); err == nil && strings.TrimSpace(mb) != strings.TrimSpace(head) {
+		return strings.TrimSpace(mb), nil
+	}
+	return adoptedAt, nil
+}
+
+// Contains reports whether HEAD contains rev (the branch is up to date with it).
+func Contains(dir, rev string) bool {
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", rev, "HEAD")
+	cmd.Dir = dir
+	return cmd.Run() == nil
+}
+
+// ChangedFiles lists files that differ between base and the tip of ref.
+func ChangedFiles(dir, base, ref string) ([]string, error) {
+	out, err := git(dir, "diff", "--name-only", base+"..."+ref)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(out), nil
+}
+
+// Rebase replays HEAD's commits onto onto when git can do it with no
+// decisions. A conflict needs someone who knows the code, so the rebase is
+// aborted and the branch is left exactly as it was.
+func Rebase(dir, onto string) error {
+	if dirty, err := git(dir, "status", "--porcelain"); err != nil {
+		return err
+	} else if strings.TrimSpace(dirty) != "" {
+		return fmt.Errorf("the working tree has uncommitted changes; commit or remove them first")
+	}
+	if _, err := git(dir, "rebase", "-q", onto); err != nil {
+		files, _ := git(dir, "diff", "--name-only", "--diff-filter=U")
+		if _, abortErr := git(dir, "rebase", "--abort"); abortErr != nil {
+			return fmt.Errorf("rebasing onto %s conflicted, and `git rebase --abort` failed, so the branch is mid-rebase; a person must look: %w", onto, abortErr)
+		}
+		return fmt.Errorf("rebasing onto %s conflicts in %s; that needs a developer (return the issue to building)", onto, strings.Join(strings.Fields(files), ", "))
+	}
+	return nil
+}

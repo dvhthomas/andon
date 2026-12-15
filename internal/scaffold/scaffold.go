@@ -1,0 +1,79 @@
+// Package scaffold writes what a repo needs to use andon: its
+// andon.yaml, with the built-in roles and workflow spelled out, each role's
+// instructions under andon/roles, and the hooks. It never overwrites a file
+// that exists.
+package scaffold
+
+import (
+	"embed"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/dvhthomas/andon/internal/config"
+)
+
+//go:embed all:templates
+var templates embed.FS
+
+// Options are what only the repo's owner knows.
+type Options struct {
+	Name           string
+	Gate           []string
+	Implementation []string
+	Tests          []string
+	AdoptedAt      string // the commit an existing repo adopts andon at
+	Main           string // the branch work merges into, when it is not "main"
+}
+
+// Init writes the scaffold into dir. It returns the files written and the
+// files left alone because they existed.
+func Init(dir string, o Options) (written, skipped []string, err error) {
+	cfg := config.Defaults()
+	cfg.Name, cfg.Gate, cfg.Implementation, cfg.Tests, cfg.AdoptedAt = o.Name, o.Gate, o.Implementation, o.Tests, o.AdoptedAt
+	if o.Main != "" {
+		cfg.Main = o.Main
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, nil, err
+	}
+	files := map[string][]byte{config.FileName: settings(cfg)}
+
+	err = fs.WalkDir(templates, "templates", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		body, err := templates.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel := strings.TrimPrefix(p, "templates/")
+		rel = strings.ReplaceAll(rel, "dot-", ".")
+		files[rel] = []byte(strings.ReplaceAll(string(body), "{{name}}", o.Name))
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for rel, body := range files {
+		target := filepath.Join(dir, rel)
+		if _, statErr := os.Stat(target); statErr == nil {
+			skipped = append(skipped, rel)
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return written, skipped, err
+		}
+		mode := os.FileMode(0o644)
+		if strings.HasPrefix(rel, ".githooks/") {
+			mode = 0o755
+		}
+		if err := os.WriteFile(target, body, mode); err != nil {
+			return written, skipped, err
+		}
+		written = append(written, rel)
+	}
+	return written, skipped, nil
+}

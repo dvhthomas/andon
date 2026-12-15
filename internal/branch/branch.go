@@ -1,0 +1,307 @@
+// Package branch checks the commits a change is made of: each role stayed
+// in its lane, the change made a spec decision, and it declared what it
+// taught. The rules are pure functions over commits; git.go reads them.
+package branch
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/dvhthomas/andon/internal/check"
+	"github.com/dvhthomas/andon/internal/config"
+	"github.com/dvhthomas/andon/internal/glob"
+)
+
+// Commit is what the rules need from one commit.
+type Commit struct {
+	Hash     string
+	Subject  string
+	Trailers map[string][]string
+	Files    []string
+}
+
+// Roles that may act on a repo: its agent roles, then "person", the human,
+// who has no lane.
+func Roles(cfg config.Config) []string {
+	return append(cfg.RoleNames(), "person")
+}
+
+// guarded paths no agent role writes: the repo's settings, its role
+// instructions and its hooks are the person's.
+var guarded = []string{"andon.yaml", "andon.json", "andon/**", ".githooks/**"}
+
+// Guarded reports whether path is one of the person's own files:
+// andon's settings, role instructions and hooks.
+func Guarded(path string) bool {
+	return glob.Any(guarded, path)
+}
+
+// ConfirmedTrailer is the trailer the commit hook adds when the person
+// confirms, at a terminal, a commit that changes guarded files.
+const ConfirmedTrailer = "Person-Confirmed"
+
+// compoundHomes are written by any agent role: recording a lesson is
+// everyone's job.
+var compoundHomes = []string{"docs/knowledge/**", "docs/ops/**"}
+
+// Lanes returns what each agent role may write in a repo: the roles in its
+// settings, or the built-in roles with the repo's overrides applied.
+func Lanes(cfg config.Config) map[string]config.Lane {
+	if len(cfg.Roles) > 0 {
+		lanes := map[string]config.Lane{}
+		for name, r := range cfg.Roles {
+			lanes[name] = config.Lane{Write: r.Write, NeverWrite: r.NeverWrite}
+		}
+		maps.Copy(lanes, cfg.Lanes)
+		return lanes
+	}
+	return BuiltinLanes(cfg)
+}
+
+// BuiltinLanes is what each built-in role may write, with the repo's
+// overrides applied.
+func BuiltinLanes(cfg config.Config) map[string]config.Lane {
+	specLane := []string{cfg.Spec, "specs/*/spec.md", "specs/*/checklists/**", ".specify/memory/**", "**/AGENTS.md", "AGENTS.md"}
+	planLane := []string{"specs/*/plan.md", "specs/*/tasks.md", "specs/*/research.md", "specs/*/data-model.md", "specs/*/quickstart.md", "specs/*/contracts/**", cfg.Decisions + "/**"}
+	lanes := map[string]config.Lane{
+		"pm":        {Write: append(specLane, compoundHomes...)},
+		"architect": {Write: append(planLane, compoundHomes...)},
+		"developer": {Write: []string{"**"}, NeverWrite: append(append([]string{}, specLane...), ".specify/**")},
+		"tester":    {Write: append(append(append([]string{}, cfg.Tests...), ".specify/bugs/**"), compoundHomes...)},
+		"reviewer":  {Write: compoundHomes},
+	}
+	maps.Copy(lanes, cfg.Lanes)
+	return lanes
+}
+
+// MayWrite reports whether role may change path.
+func MayWrite(cfg config.Config, role, path string) bool {
+	if role == "person" {
+		return true
+	}
+	if Guarded(path) {
+		return false
+	}
+	lane, ok := Lanes(cfg)[role]
+	if !ok {
+		return false
+	}
+	return glob.Any(lane.Write, path) && !glob.Any(lane.NeverWrite, path)
+}
+
+// Check applies the branch rules. headFiles lists the files at the tip.
+func Check(cfg config.Config, commits []Commit, headFiles []string) []check.Problem {
+	var out []check.Problem
+	out = append(out, roleScope(cfg, commits)...)
+	out = append(out, specDecision(cfg, commits)...)
+	out = append(out, compoundDeclared(cfg, commits, headFiles)...)
+	return out
+}
+
+// SpecRatchet: no spec item may be unproven at the tip unless it was already
+// unproven at the base. A proof may not be lost, and a new item arrives with
+// its test. Items unproven since adoption stay allowed until someone proves
+// them.
+func SpecRatchet(cfg config.Config, uncitedAtBase, uncitedAtHead []string) []check.Problem {
+	before := map[string]bool{}
+	for _, id := range uncitedAtBase {
+		before[id] = true
+	}
+	var out []check.Problem
+	for _, id := range uncitedAtHead {
+		if !before[id] {
+			out = append(out, check.Problem{Rule: "spec", Path: cfg.Spec, Msg: id + " has no test citing it; this branch added the item or lost its test. Cite it from a test with `spec: " + id + "`"})
+		}
+	}
+	return out
+}
+
+// CompoundNoneOnly reports whether the branch declared `Compound: none` and
+// named no record.
+func CompoundNoneOnly(commits []Commit) bool {
+	none, named := false, false
+	for _, c := range commits {
+		for _, v := range c.Trailers["Compound"] {
+			if strings.HasPrefix(v, "none") {
+				none = true
+			} else {
+				named = true
+			}
+		}
+	}
+	return none && !named
+}
+
+// Audit re-applies the per-commit rules to commits already made: each names
+// a known role and stays in its lane. Unlike Check it judges every commit
+// since adoption, so a commit made with --no-verify is caught later.
+func Audit(cfg config.Config, commits []Commit) []check.Problem {
+	return append(roleScope(cfg, commits), unconfirmed(commits)...)
+}
+
+// unconfirmed finds person commits that changed guarded files without the
+// confirmation the commit hook adds: made with the hook skipped (git commit
+// --no-verify), so possibly by an agent. The rule applies from the first
+// confirmed commit on, the first sign that the repo's hook asks; history
+// before that has no way to show a confirmation.
+func unconfirmed(commits []Commit) []check.Problem {
+	var out []check.Problem
+	asking := false
+	for _, c := range commits {
+		if len(c.Trailers[ConfirmedTrailer]) > 0 {
+			asking = true
+			continue
+		}
+		if !asking || first(c.Trailers["Role"]) != "person" {
+			continue
+		}
+		var files []string
+		for _, f := range c.Files {
+			if Guarded(f) {
+				files = append(files, f)
+			}
+		}
+		if len(files) > 0 {
+			out = append(out, check.Problem{Rule: "person", Path: c.Hash[:7], Msg: fmt.Sprintf("commit %q changes %s as person with no confirmation at a terminal: it skipped the commit hook, so an agent may have made it. The person reads the change and reverts it if it is not theirs", c.Subject, strings.Join(files, ", "))})
+		}
+	}
+	return out
+}
+
+func roleScope(cfg config.Config, commits []Commit) []check.Problem {
+	var out []check.Problem
+	for _, c := range commits {
+		role := first(c.Trailers["Role"])
+		if !slices.Contains(Roles(cfg), role) {
+			out = append(out, check.Problem{Rule: "role", Path: c.Hash[:7], Msg: fmt.Sprintf("commit %q has no Role: trailer naming one of %v", c.Subject, Roles(cfg))})
+			continue
+		}
+		for _, f := range c.Files {
+			if !MayWrite(cfg, role, f) {
+				out = append(out, check.Problem{Rule: "role", Path: c.Hash[:7], Msg: fmt.Sprintf("%s may not write %s", role, f)})
+			}
+		}
+	}
+	return out
+}
+
+// specDecision: a branch that changes implementation either changes the spec
+// (standing spec or a feature spec) or says why not. Checked for the branch
+// as a whole, because the spec is written first, in its own commit, by a
+// different role.
+func specDecision(cfg config.Config, commits []Commit) []check.Problem {
+	if !touches(cfg, commits, config.Implementation) {
+		return nil
+	}
+	for _, c := range commits {
+		for _, f := range c.Files {
+			if f == cfg.Spec || glob.Match("specs/*/spec.md", f) {
+				return nil
+			}
+		}
+		if reasoned(c.Trailers["Spec"]) {
+			return nil
+		}
+	}
+	return []check.Problem{{Rule: "spec", Path: "branch", Msg: "changes implementation but no spec; edit " + cfg.Spec + " or add a `Spec: none — <reason>` trailer"}}
+}
+
+// compoundDeclared: a branch that changes code or tests says what it taught:
+// `Compound: <path>` naming a record it added or changed, or
+// `Compound: none — <reason>`.
+func compoundDeclared(cfg config.Config, commits []Commit, headFiles []string) []check.Problem {
+	if !touches(cfg, commits, config.Implementation) && !touches(cfg, commits, config.Test) {
+		return nil
+	}
+	changed := map[string]bool{}
+	for _, c := range commits {
+		for _, f := range c.Files {
+			changed[f] = true
+		}
+	}
+	head := map[string]bool{}
+	for _, f := range headFiles {
+		head[f] = true
+	}
+	var out []check.Problem
+	declared := false
+	for _, c := range commits {
+		for _, v := range c.Trailers["Compound"] {
+			declared = true
+			if reasoned([]string{v}) {
+				continue
+			}
+			switch {
+			case strings.HasPrefix(v, "none"):
+				out = append(out, check.Problem{Rule: "compound", Path: c.Hash[:7], Msg: "`Compound: none` needs a reason of at least three words"})
+			case !head[v]:
+				out = append(out, check.Problem{Rule: "compound", Path: c.Hash[:7], Msg: v + " does not exist"})
+			case !changed[v]:
+				out = append(out, check.Problem{Rule: "compound", Path: c.Hash[:7], Msg: v + " was not added or changed by this branch"})
+			}
+		}
+	}
+	if !declared {
+		out = append(out, check.Problem{Rule: "compound", Path: "branch", Msg: "no `Compound:` trailer; name the note, decision or runbook this change added, or `Compound: none — <reason>`, in a commit message's last paragraph together with its `Role:` line (a Compound line in any other paragraph is not read)"})
+	}
+	return out
+}
+
+func touches(cfg config.Config, commits []Commit, kind config.Kind) bool {
+	for _, c := range commits {
+		for _, f := range c.Files {
+			if cfg.KindOf(f) == kind {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reasoned reports whether a value is `none — <reason>` with a reason of at
+// least three words.
+func reasoned(values []string) bool {
+	for _, v := range values {
+		rest, ok := strings.CutPrefix(v, "none")
+		if !ok {
+			continue
+		}
+		rest = strings.TrimLeft(rest, " —-:")
+		if len(strings.Fields(rest)) >= 3 {
+			return true
+		}
+	}
+	return false
+}
+
+func first(v []string) string {
+	if len(v) == 0 {
+		return ""
+	}
+	return v[0]
+}
+
+// SpecIDCollisions: spec IDs this branch adds that another open branch also
+// adds. Two features specified at once can both take the next free number;
+// whichever reaches review second renumbers.
+func SpecIDCollisions(mine []string, others map[int][]string) []check.Problem {
+	var out []check.Problem
+	ids := make([]int, 0, len(others))
+	for id := range others {
+		ids = append(ids, id)
+	}
+	sort.Ints(ids)
+	for _, id := range mine {
+		for _, issue := range ids {
+			for _, theirs := range others[issue] {
+				if id == theirs {
+					out = append(out, check.Problem{Rule: "spec", Path: "SPEC.md", Msg: fmt.Sprintf("%s is also added by #%d's branch; renumber before review", id, issue)})
+				}
+			}
+		}
+	}
+	return out
+}

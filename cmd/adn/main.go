@@ -1,0 +1,1791 @@
+// Command adn runs andon's checks and workflow. It knows
+// nothing about any one product: each repo describes itself in andon.yaml.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/dvhthomas/andon"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime/debug"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dvhthomas/andon/internal/branch"
+	"github.com/dvhthomas/andon/internal/check"
+	"github.com/dvhthomas/andon/internal/config"
+	fctx "github.com/dvhthomas/andon/internal/context"
+	"github.com/dvhthomas/andon/internal/evidence"
+	"github.com/dvhthomas/andon/internal/gate"
+	"github.com/dvhthomas/andon/internal/glob"
+	"github.com/dvhthomas/andon/internal/red"
+	"github.com/dvhthomas/andon/internal/scaffold"
+	"github.com/dvhthomas/andon/internal/secrets"
+	"github.com/dvhthomas/andon/internal/tracker"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usageText())
+		os.Exit(2)
+	}
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "adn:", err)
+		if errors.As(err, new(refusal)) {
+			os.Exit(2)
+		}
+		os.Exit(1)
+	}
+}
+
+// run dispatches from the command table, so every command has its help.
+func run(args []string) error {
+	switch args[0] {
+	case "help", "-h", "--help", "-help":
+		return cmdHelp(os.Stdout, args[1:])
+	case "--version", "-version", "-v":
+		return cmdVersion()
+	}
+	c, rest, ok := find(args)
+	if !ok {
+		return fmt.Errorf("%w: %q; %s", errNoCommand, strings.Join(args, " "), nearCommands(args[0]))
+	}
+	if wantsHelp(rest) {
+		return printHelp(os.Stdout, c)
+	}
+	if c.Flags == nil && len(c.Args) == 0 {
+		if err := noArgs(c.Name, rest); err != nil {
+			return err
+		}
+	}
+	return c.Run(rest)
+}
+
+func cmdRoles([]string) error {
+	cfg, err := load()
+	if err != nil {
+		return err
+	}
+	return rolesDiff(os.Stdout, ".", cfg)
+}
+
+// rolesDiff compares each built-in role file with the repo's copy and lists
+// the roles the repo added. It changes nothing.
+func rolesDiff(w io.Writer, dir string, cfg config.Config) error {
+	var b strings.Builder
+	paths := map[string]string{"common": cfg.SharedInstructions}
+	for name, r := range cfg.Roles {
+		paths[name] = r.Instructions
+	}
+	for _, name := range []string{"common", "pm", "architect", "developer", "tester", "reviewer"} {
+		builtin, _ := scaffold.BuiltinRole(name)
+		path := paths[name]
+		if path == "" {
+			fmt.Fprintf(&b, "%s: not used; this repo's andon.yaml does not name a file for it\n", name)
+			continue
+		}
+		mine, err := os.ReadFile(filepath.Join(dir, path))
+		if err != nil {
+			fmt.Fprintf(&b, "%s: %s is missing\n", name, path)
+			continue
+		}
+		if string(mine) == string(builtin) {
+			fmt.Fprintf(&b, "%s: %s is the same as the built-in one\n", name, path)
+			continue
+		}
+		diff, err := textDiff(builtin, mine)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "%s: %s differs from the built-in one (- built-in, + this repo):\n%s\n", name, path, diff)
+	}
+	for _, name := range cfg.RoleNames() {
+		if _, err := scaffold.BuiltinRole(name); err != nil {
+			fmt.Fprintf(&b, "%s: added by this repo, instructions in %s\n", name, paths[name])
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// textDiff is a unified diff of two texts, from git, without its file
+// headers.
+func textDiff(a, b []byte) (string, error) {
+	dir, err := os.MkdirTemp("", "roles-diff-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(dir) }() // scratch copies only
+	pa, pb := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	if err := os.WriteFile(pa, a, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(pb, b, 0o600); err != nil {
+		return "", err
+	}
+	out, err := exec.Command("git", "diff", "--no-index", "--no-color", pa, pb).Output()
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) { // 1 means "they differ"
+		return "", fmt.Errorf("git diff: %w", err)
+	}
+	text := string(out)
+	if i := strings.Index(text, "@@"); i >= 0 {
+		text = text[i:]
+	}
+	return strings.TrimRight(text, "\n"), nil
+}
+
+type list []string
+
+func (l *list) String() string     { return strings.Join(*l, ",") }
+func (l *list) Set(v string) error { *l = append(*l, v); return nil }
+
+func cmdInit(args []string) error {
+	var opts initOpts
+	fs, err := parseFlags("init", opts.define, args)
+	if err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected %q: every value goes with a flag; quote a gate command that has spaces, e.g. --gate 'go test ./...'", fs.Args())
+	}
+	o := scaffold.Options{Name: opts.name, Gate: opts.gate, Implementation: opts.impl, Tests: opts.test}
+	yes := &opts.yes
+	// An existing repo adopts andon at its current commit; history
+	// before it is not judged.
+	if head, err := gitOut(".", "rev-parse", "HEAD"); err == nil {
+		o.AdoptedAt = head
+	}
+	// Work merges into the branch the repo is on; a fresh `git init` may
+	// name it master.
+	if cur, err := gitOut(".", "symbolic-ref", "--short", "HEAD"); err == nil && cur != "main" {
+		o.Main = cur
+	}
+	written, skipped, err := scaffold.Init(".", o)
+	if err != nil {
+		return err
+	}
+	sort.Strings(written)
+	for _, w := range written {
+		fmt.Println("wrote  ", w)
+	}
+	for _, s := range skipped {
+		fmt.Println("kept   ", s, "(exists)")
+	}
+	if o.AdoptedAt != "" {
+		fmt.Printf("adopted at %.10s; earlier history is not judged\n", o.AdoptedAt)
+	}
+	if _, err := gitOut(".", "config", "core.hooksPath", ".githooks"); err != nil {
+		return err
+	}
+	fmt.Println("git hooks: core.hooksPath=.githooks")
+	for _, o := range adoptionOffers(".") {
+		if !*yes && !askYes(o.question) {
+			fmt.Printf("not changed: %s. To do it yourself, %s:\n    %s\n", o.path, o.how, o.line)
+			continue
+		}
+		if err := o.apply(); err != nil {
+			return err
+		}
+		fmt.Printf("changed: %s (%s)\n", o.path, o.how)
+	}
+	fmt.Println(`
+Next:
+  1. Read andon.yaml and set failure_line if your tests are not Go's.
+  2. Commit everything init wrote, yourself, in your own terminal: the commit
+     message's last paragraph needs the line  Role: person  and the hook asks
+     you to type yes, because these are andon's settings. An agent
+     cannot make this commit.
+  3. Run adn check, then adn gate. adn guide explains the rest.`)
+	return nil
+}
+
+// briefLine is what tells an agent that opened the repo with an issue number
+// where its instructions are.
+const briefLine = "If you were given an issue number, run `adn issue brief <N>` and follow it before anything else. `adn guide` explains the whole process."
+
+// offer is one change to a file the repo already had, which init proposes
+// and makes only with a yes.
+type offer struct {
+	path, question, how, line string
+	apply                     func() error
+}
+
+// adoptionOffers lists the changes an existing repo needs so every agent
+// finds andon: AGENTS.md points to the brief, and tool files that are
+// read instead of AGENTS.md import it. Each is offered once; a file that
+// already has it gets nothing.
+func adoptionOffers(dir string) []offer {
+	var out []offer
+	agents := filepath.Join(dir, "AGENTS.md")
+	if b, err := os.ReadFile(agents); err == nil && !strings.Contains(string(b), "adn issue brief") {
+		out = append(out, offer{
+			path: "AGENTS.md", line: briefLine, how: "append this line",
+			question: "AGENTS.md exists. Append a line telling agents to run `adn issue brief <N>` when given an issue?",
+			apply: func() error {
+				return os.WriteFile(agents, []byte(strings.TrimRight(string(b), "\n")+"\n\n"+briefLine+"\n"), 0o644)
+			},
+		})
+	}
+	for _, name := range []string{"CLAUDE.md", "GEMINI.md"} {
+		p := filepath.Join(dir, name)
+		if b, err := os.ReadFile(p); err == nil && !strings.Contains(string(b), "AGENTS.md") {
+			out = append(out, offer{
+				path: name, line: "@AGENTS.md", how: "put this line first",
+				question: name + " exists, so its tool skips AGENTS.md. Add `@AGENTS.md` as its first line, so it reads AGENTS.md too?",
+				apply: func() error {
+					return os.WriteFile(p, append([]byte("@AGENTS.md\n"), b...), 0o644)
+				},
+			})
+		}
+	}
+	return out
+}
+
+// askYes asks a person at the terminal. With no terminal there is no one to
+// say yes, so the answer is no.
+func askYes(question string) bool {
+	tty, err := os.OpenFile(ttyPath, os.O_RDWR, 0)
+	if err != nil {
+		fmt.Println("no terminal to ask (pass --yes to accept the defaults):", question)
+		return false
+	}
+	defer func() { _ = tty.Close() }()
+	if _, err := fmt.Fprintf(tty, "%s [y/N] ", question); err != nil {
+		return false
+	}
+	var answer string
+	if _, err := fmt.Fscanln(tty, &answer); err != nil {
+		return false // no answer is not a yes
+	}
+	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
+}
+
+func load() (config.Config, error) { return config.Load(".") }
+
+func report(name string, problems []check.Problem) error {
+	if len(problems) == 0 {
+		fmt.Printf("%s: ok\n", name)
+		return nil
+	}
+	for _, p := range problems {
+		fmt.Println(p)
+	}
+	return fmt.Errorf("%s: %d problem(s)", name, len(problems))
+}
+
+func cmdCheck() error {
+	cfg, err := load()
+	if err != nil {
+		return err
+	}
+	return report("check", check.Run(os.DirFS("."), cfg))
+}
+
+func cmdSpec() error {
+	cfg, err := load()
+	if err != nil {
+		return err
+	}
+	fsys := os.DirFS(".")
+	files := branchFilesOnDisk()
+	tr, ok := check.TraceSpec(fsys, cfg, files)
+	if !ok {
+		return fmt.Errorf("no %s", cfg.Spec)
+	}
+	for _, id := range tr.IDs {
+		if by := tr.CitedBy[id]; len(by) > 0 {
+			fmt.Printf("proven    %-12s %s\n", id, strings.Join(dedupe(by), ", "))
+		} else {
+			fmt.Printf("UNPROVEN  %s\n", id)
+		}
+	}
+	fmt.Printf("%d of %d proven\n", len(tr.IDs)-len(tr.Uncited), len(tr.IDs))
+	return nil
+}
+
+func branchFilesOnDisk() []string {
+	out, err := gitOut(".", "ls-files", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return nil
+	}
+	return strings.Fields(out)
+}
+
+func dedupe(s []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range s {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// branchState is everything the branch rules need, read from git.
+type branchState struct {
+	cfg     config.Config
+	base    string
+	commits []branch.Commit
+	files   []string // changed by the branch
+}
+
+func readBranch(baseFlag string) (branchState, []check.Problem, error) {
+	cfg, err := load()
+	if err != nil {
+		return branchState{}, nil, err
+	}
+	base, err := branch.Base(".", baseFlag, cfg.Main, cfg.AdoptedAt)
+	if err != nil {
+		return branchState{}, nil, err
+	}
+	commits, err := branch.Read(".", base)
+	if err != nil {
+		return branchState{}, nil, err
+	}
+	head, err := branch.HeadFiles(".")
+	if err != nil {
+		return branchState{}, nil, err
+	}
+	problems := branch.Check(cfg, commits, head)
+
+	headFS, err := branch.OpenRev(".", "HEAD")
+	if err != nil {
+		return branchState{}, nil, err
+	}
+	var baseUncited []string
+	if base != "" {
+		baseFS, err := branch.OpenRev(".", base)
+		if err != nil {
+			return branchState{}, nil, err
+		}
+		baseUncited = check.Uncited(baseFS, cfg)
+	}
+	problems = append(problems, branch.SpecRatchet(cfg, baseUncited, check.Uncited(headFS, cfg))...)
+	problems = append(problems, specCollisions(cfg)...)
+
+	changed := map[string]bool{}
+	for _, c := range commits {
+		for _, f := range c.Files {
+			changed[f] = true
+		}
+	}
+	st := branchState{cfg: cfg, base: base, commits: commits}
+	for f := range changed {
+		st.files = append(st.files, f)
+	}
+	sort.Strings(st.files)
+	return st, problems, nil
+}
+
+func baseFlag(name string, args []string) (string, error) {
+	var o baseOpts
+	fs, err := parseFlags(name, o.define, args)
+	if err == nil && fs.NArg() > 0 {
+		err = fmt.Errorf("unexpected %q; give the revision with --base REV", fs.Args())
+	}
+	return o.base, err
+}
+
+func cmdBranch(args []string) error {
+	b, err := baseFlag("branch", args)
+	if err != nil {
+		return err
+	}
+	st, problems, err := readBranch(b)
+	if err != nil {
+		return err
+	}
+	if !branch.Contains(".", st.cfg.Main) {
+		fmt.Printf("note: this branch does not contain the tip of %s; rebase before review\n", st.cfg.Main)
+	}
+	if blocking, warnings, err := overlapsHere(st); err == nil {
+		for _, w := range warnings {
+			fmt.Println("note: overlap:", w)
+		}
+		for _, b := range blocking {
+			fmt.Println("note: overlap:", b)
+		}
+	}
+	return report(fmt.Sprintf("branch (%d commits since %s)", len(st.commits), orAll(st.base)), problems)
+}
+
+func orAll(base string) string {
+	if base == "" {
+		return "the first commit"
+	}
+	if len(base) > 10 {
+		return base[:10]
+	}
+	return base
+}
+
+// addedSpecIDs lists the spec IDs at ref that were not at its merge-base
+// with main.
+func addedSpecIDs(cfg config.Config, ref string) []string {
+	mb, err := gitOut(".", "merge-base", cfg.Main, ref)
+	if err != nil {
+		return nil
+	}
+	at := func(rev string) []string {
+		fsys, err := branch.OpenRev(".", rev)
+		if err != nil {
+			return nil
+		}
+		tr, _ := check.TraceSpec(fsys, cfg, nil)
+		return tr.IDs
+	}
+	before := map[string]bool{}
+	for _, id := range at(mb) {
+		before[id] = true
+	}
+	var out []string
+	for _, id := range at(ref) {
+		if !before[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// specCollisions compares the spec IDs this branch adds with those other
+// open issues' branches add.
+func specCollisions(cfg config.Config) []check.Problem {
+	s, err := store()
+	if err != nil {
+		return nil
+	}
+	all, err := s.All()
+	if err != nil {
+		return nil
+	}
+	cur, _ := gitOut(".", "rev-parse", "--abbrev-ref", "HEAD")
+	others := map[int][]string{}
+	for _, is := range all {
+		if is.Branch == "" || is.Branch == cur || is.Repo != cfg.Name || is.State == "done" {
+			continue
+		}
+		others[is.ID] = addedSpecIDs(cfg, is.Branch)
+	}
+	return branch.SpecIDCollisions(addedSpecIDs(cfg, "HEAD"), others)
+}
+
+// overlapsHere compares this branch's files with other open issues' branches.
+func overlapsHere(st branchState) (blocking, warnings []string, err error) {
+	s, err := store()
+	if err != nil {
+		return nil, nil, err
+	}
+	all, err := s.All()
+	if err != nil {
+		return nil, nil, err
+	}
+	cur, _ := gitOut(".", "rev-parse", "--abbrev-ref", "HEAD")
+	self := tracker.Issue{Repo: st.cfg.Name}
+	theirs := map[int][]string{}
+	for _, is := range all {
+		if is.Branch == cur && is.Repo == st.cfg.Name {
+			self = is
+			continue
+		}
+		if is.Branch == "" || is.Repo != st.cfg.Name {
+			continue
+		}
+		files, err := branch.ChangedFiles(".", st.cfg.Main, is.Branch)
+		if err == nil {
+			theirs[is.ID] = files
+		}
+	}
+	blocking, warnings = tracker.Overlaps(self, st.files, all, theirs, func(o tracker.Issue) bool {
+		w, err := workflowOf(o)
+		return err == nil && w.WaitsForMerge(o.State)
+	})
+	return blocking, warnings, nil
+}
+
+func cmdGate(args []string) error {
+	var o gateOpts
+	fs, err := parseFlags("gate", o.define, args)
+	if err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected %q; `adn gate` runs the gate from andon.yaml and takes only flags", fs.Args())
+	}
+	if o.issue != 0 && o.as == "" {
+		return fmt.Errorf("--issue needs --as, the role recording the pass (developer, by default)")
+	}
+	out, issueID, as := &o.out, &o.issue, &o.as
+	cfg, err := load()
+	if err != nil {
+		return err
+	}
+	// The repo's own description is part of every gate: a doc that names a
+	// missing file fails the build like a failing test does. So is the
+	// secret scan, which no repo can turn off.
+	checkProblems := append(check.Run(os.DirFS("."), cfg), secretProblems(cfg)...)
+	r, runErr := gate.Run(".", cfg.Gate)
+	if r.Tree == "" {
+		return runErr // never ran: dirty tree or not a repo
+	}
+	if len(checkProblems) > 0 {
+		var b strings.Builder
+		b.WriteString("$ adn check\n")
+		for _, p := range checkProblems {
+			fmt.Fprintf(&b, "check problem: %s\n", p)
+		}
+		r.Output = b.String() + r.Output
+		r.Cached = false
+		runErr = errors.Join(fmt.Errorf("adn check: %d problem(s)", len(checkProblems)), runErr)
+	}
+	evidenceText := fmt.Sprintf("failing gate run on tree %s\n\n%s", r.Tree, r.Output) // names the code it ran on
+	if runErr == nil {
+		evidenceText = r.Evidence()
+	}
+	if *out != "" {
+		if err := os.WriteFile(*out, []byte(evidenceText), 0o644); err != nil {
+			return err
+		}
+	}
+	failures := 0
+	if runErr != nil {
+		failures = countFailures(cfg.FailureLine, r.Output) + len(checkProblems)
+		fmt.Print(r.Output)
+	} else if r.Cached {
+		fmt.Printf("gate: pass (cached; tree %.10s already passed)\n", r.Tree)
+	} else {
+		fmt.Print(r.Output)
+		fmt.Printf("gate: pass (tree %.10s)\n", r.Tree)
+	}
+	if *issueID != 0 {
+		if err := recordPass(*issueID, *as, r.Tree, failures, *out, evidenceText); err != nil {
+			return errors.Join(runErr, err)
+		}
+	}
+	return runErr
+}
+
+// countFailures counts failing cases in gate output. A failed gate with no
+// recognisable case lines (a format or vet failure) counts as one.
+func countFailures(pattern, output string) int {
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return 1
+	}
+	if n := len(re.FindAllStringIndex(output, -1)); n > 0 {
+		return n
+	}
+	return 1
+}
+
+func recordPass(id int, as, tree string, failures int, outFile, text string) error {
+	s, err := store()
+	if err != nil {
+		return err
+	}
+	if outFile == "" {
+		f, err := os.CreateTemp("", "gate-*.txt")
+		if err != nil {
+			return err
+		}
+		_, werr := f.WriteString(text)
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			return fmt.Errorf("writing the gate evidence: %w", werr)
+		}
+		outFile = f.Name()
+	}
+	sum, err := evStore().Put(outFile)
+	if err != nil {
+		return err
+	}
+	cur, _ := gitOut(".", "rev-parse", "--abbrev-ref", "HEAD")
+	cfg, _ := load()
+	if cur == cfg.Main {
+		return fmt.Errorf("build passes happen on the issue's branch, not on %s", cfg.Main)
+	}
+	is, err := s.Update(id, func(is tracker.Issue) (tracker.Issue, error) {
+		w, err := workflowOf(is)
+		if err != nil {
+			return is, err
+		}
+		if is.Branch == "" {
+			is.Branch = cur
+		}
+		if is.Branch != cur {
+			return is, fmt.Errorf("#%d is built on branch %s, you are on %s", id, is.Branch, cur)
+		}
+		next, note, err := tracker.Pass(is, w, as, tree, failures, tracker.Proof{Kind: tracker.FileEv, Ref: filepath.Base(outFile), Hash: sum}, time.Now().UTC())
+		if note != "" {
+			fmt.Println(note)
+		}
+		return next, err
+	})
+	if err != nil {
+		return err
+	}
+	if is.State == tracker.NeedsPerson {
+		fmt.Printf("#%d went to needs-person (the safety exit above): this run is in its history as the exit, not counted as a pass. Only the person can move it now: `adn issue move %d STATE --as person --reason \"...\"`\n", id, id)
+	} else {
+		fmt.Printf("recorded pass %d on #%d: %d failure(s), tree %.10s\n", is.Passes, id, failures, tree)
+	}
+	printIssue(is, false)
+	return nil
+}
+
+func cmdVerify(args []string) error {
+	err1 := cmdCheck()
+	err2 := cmdBranch(args)
+	err4 := cmdAudit()
+	var err3 error
+	if err1 == nil && err2 == nil {
+		err3 = cmdGate(nil)
+	}
+	return errors.Join(err1, err2, err4, err3)
+}
+
+func cmdContext(paths []string) error {
+	cfg, err := load()
+	if err != nil {
+		return err
+	}
+	for _, it := range fctx.For(os.DirFS("."), cfg, paths) {
+		fmt.Printf("%-40s %s\n", it.Path, it.Reason)
+	}
+	return nil
+}
+
+// cmdHook is the commit-msg check: the message names a role and every
+// staged file is in that role's lane.
+func cmdHook(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: adn hook commit-msg FILE")
+	}
+	msg, err := os.ReadFile(args[0])
+	if err != nil {
+		return err
+	}
+	cfg, err := load()
+	if err != nil {
+		return err
+	}
+	// Read trailers as git does, so the hook, the branch rules and the audit
+	// agree on what the role is.
+	trailers, err := gitOut(".", "interpret-trailers", "--parse", args[0])
+	if err != nil {
+		return err
+	}
+	role := ""
+	for line := range strings.SplitSeq(trailers, "\n") {
+		if v, ok := strings.CutPrefix(line, "Role:"); ok {
+			role = strings.TrimSpace(v)
+		}
+	}
+	if role == "" {
+		hint := ""
+		if strings.Contains(string(msg), "\nRole:") {
+			hint = "; the Role: line is there but not in the trailer block (the last paragraph), so git does not read it as a trailer"
+		}
+		return fmt.Errorf("commit message needs a `Role: <%s>` trailer%s", strings.Join(branch.Roles(cfg), "|"), hint)
+	}
+	out, err := gitOut(".", "diff", "--cached", "--name-only")
+	if err != nil {
+		return err
+	}
+	var bad []string
+	for f := range strings.FieldsSeq(out) {
+		if !branch.MayWrite(cfg, role, f) {
+			bad = append(bad, f)
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("role %s may not write: %s", role, strings.Join(bad, ", "))
+	}
+	var found []string
+	for f := range strings.FieldsSeq(out) {
+		if glob.Any(cfg.Ignore, f) {
+			continue
+		}
+		staged, err := gitOut(".", "show", ":"+f)
+		if err != nil {
+			continue // deleted
+		}
+		for _, s := range secrets.Scan(f, staged) {
+			found = append(found, s.String())
+		}
+	}
+	if len(found) > 0 {
+		return fmt.Errorf("refusing to commit a secret; once committed it is in history for good:\n  %s", strings.Join(found, "\n  "))
+	}
+	if role != "person" {
+		return nil
+	}
+	var settings []string
+	for f := range strings.FieldsSeq(out) {
+		if branch.Guarded(f) {
+			settings = append(settings, f)
+		}
+	}
+	if len(settings) == 0 {
+		return nil
+	}
+	if err := confirmSettingsCommit(settings); err != nil {
+		return err
+	}
+	// Mark the commit, so the audit can tell it from one that skipped this
+	// hook (git commit --no-verify).
+	_, err = gitOut(".", "interpret-trailers", "--in-place", "--if-exists", "replace", "--trailer", branch.ConfirmedTrailer+": at a terminal", args[0])
+	return err
+}
+
+// secretProblems scans every tracked file outside the repo's data paths.
+func secretProblems(cfg config.Config) []check.Problem {
+	out, err := gitOut(".", "ls-files")
+	if err != nil {
+		return nil
+	}
+	var problems []check.Problem
+	for f := range strings.SplitSeq(out, "\n") {
+		if f == "" || glob.Any(cfg.Ignore, f) {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil || len(b) > maxScanBytes {
+			continue
+		}
+		for _, s := range secrets.Scan(f, string(b)) {
+			problems = append(problems, check.Problem{Rule: "secret", Path: fmt.Sprintf("%s:%d", s.Path, s.Line), Msg: "looks like a " + s.Kind + "; keep the value in the secret manager and commit a reference to it"})
+		}
+	}
+	return problems
+}
+
+const maxScanBytes = 1 << 20
+
+func cmdRebase() error {
+	cfg, err := load()
+	if err != nil {
+		return err
+	}
+	if cur, _ := gitOut(".", "rev-parse", "--abbrev-ref", "HEAD"); cur == cfg.Main {
+		return fmt.Errorf("you are on %s; rebase runs on an issue's branch", cfg.Main)
+	}
+	if err := branch.Rebase(".", cfg.Main); err != nil {
+		return err
+	}
+	head, _ := gitOut(".", "rev-parse", "--short", "HEAD")
+	fmt.Printf("rebased onto %s, now at %s; rerun the gate for the new tree\n", cfg.Main, head)
+	return nil
+}
+
+// redCheck proves the branch's tests fail without its code: it lays them
+// over the merge-base with main and runs them there. It returns the history
+// event that records the proof.
+func redCheck(cfg config.Config, state string) (tracker.Event, error) {
+	mb, err := gitOut(".", "merge-base", "HEAD", cfg.Main)
+	if err != nil {
+		return tracker.Event{}, err
+	}
+	changed, err := branch.ChangedFiles(".", mb, "HEAD")
+	if err != nil {
+		return tracker.Event{}, err
+	}
+	var tests []string
+	for _, f := range changed {
+		if cfg.KindOf(f) == config.Test && !glob.Any(cfg.Ignore, f) {
+			tests = append(tests, f)
+		}
+	}
+	cmds := cfg.Red
+	if len(cmds) == 0 {
+		cmds = cfg.Gate
+	}
+	r, err := red.Run(".", mb, tests, cmds)
+	if err != nil {
+		return tracker.Event{}, err
+	}
+	ok, note := red.Verdict(r, cfg.FailureLine)
+	if !ok {
+		return tracker.Event{}, fmt.Errorf("red check: %s", note)
+	}
+	f, err := os.CreateTemp("", "red-*.txt")
+	if err != nil {
+		return tracker.Event{}, err
+	}
+	_, werr := fmt.Fprintf(f, "andon-red: base=%s tests=%s\n%s\n%s", mb, strings.Join(tests, ","), note, r.Output)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return tracker.Event{}, fmt.Errorf("writing the red-check evidence: %w", werr)
+	}
+	sum, err := evStore().Put(f.Name())
+	if err != nil {
+		return tracker.Event{}, err
+	}
+	fmt.Println(note)
+	return tracker.Event{From: state, To: state, Actor: "andon", Evidence: filepath.Base(f.Name()), EvidenceHash: sum, Note: note, At: time.Now().UTC()}, nil
+}
+
+// store is the tracker ANDON_TRACKER names: `github:OWNER/REPO` for GitHub
+// Issues, anything else a local directory.
+func store() (tracker.Backend, error) {
+	where := os.Getenv("ANDON_TRACKER")
+	if where == "" {
+		return nil, fmt.Errorf("set ANDON_TRACKER to the issue directory, or to github:OWNER/REPO")
+	}
+	repo, ok := strings.CutPrefix(where, "github:")
+	if !ok {
+		return tracker.Local{Dir: where}, nil
+	}
+	if owner, name, ok := strings.Cut(repo, "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return nil, fmt.Errorf("ANDON_TRACKER=%s: want github:OWNER/REPO", where)
+	}
+	if os.Getenv("ANDON_EVIDENCE") == "" {
+		return nil, fmt.Errorf("a GitHub tracker keeps no files: set ANDON_EVIDENCE to the directory evidence is stored in")
+	}
+	return tracker.GitHub{Repo: repo, Run: tracker.GHCLI}, nil
+}
+
+// workflowExt is the extension a workflow copy is stored under.
+const workflowExt = ".workflow.json"
+
+// workflowOf is the workflow an issue follows: the copy saved when it was
+// created, or, for an issue from before workflows were saved, the built-in
+// one.
+func workflowOf(is tracker.Issue) (tracker.Workflow, error) {
+	if is.Workflow == "" {
+		return tracker.Default(), nil
+	}
+	raw, err := evStore().Read(is.Workflow, workflowExt)
+	if err != nil {
+		return tracker.Workflow{}, fmt.Errorf("#%d's workflow: %w", is.ID, err)
+	}
+	var w tracker.Workflow
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return tracker.Workflow{}, fmt.Errorf("#%d's workflow %.12s: %w", is.ID, is.Workflow, err)
+	}
+	return w.WithActors(), nil
+}
+
+// currentWorkflow is the repo's workflow as it is now, saved in the evidence
+// store so a new issue can keep it. It returns the workflow and its hash.
+func currentWorkflow(cfg config.Config) (tracker.Workflow, string, error) {
+	w := cfg.Flow()
+	sum, err := evStore().PutBytes(w.Canonical(), workflowExt)
+	if err != nil {
+		return w, "", fmt.Errorf("saving the workflow: %w", err)
+	}
+	return w, sum, nil
+}
+
+func evStore() evidence.Store {
+	if d := os.Getenv("ANDON_EVIDENCE"); d != "" {
+		return evidence.Store{Dir: d}
+	}
+	return evidence.Store{Dir: filepath.Join(os.Getenv("ANDON_TRACKER"), "evidence")}
+}
+
+// withStore opens the tracker ANDON_TRACKER names before running an
+// issue command.
+func withStore(fn func(tracker.Backend, []string) error) func([]string) error {
+	return func(args []string) error {
+		s, err := store()
+		if err != nil {
+			return err
+		}
+		return fn(s, args)
+	}
+}
+
+// issueNumber reads an issue number argument.
+func issueNumber(arg string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimPrefix(arg, "#"))
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%q is not an issue number; give it as a number, e.g. 12", arg)
+	}
+	return n, nil
+}
+
+func issueShow(s tracker.Backend, args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("usage: adn issue show N")
+	}
+	id, err := issueNumber(args[0])
+	if err != nil {
+		return err
+	}
+	is, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	printIssue(is, true)
+	return nil
+}
+
+func issueList(s tracker.Backend, _ []string) error {
+	all, err := s.All()
+	for _, is := range all {
+		printIssue(is, false)
+	}
+	return err
+}
+
+func issueReady(s tracker.Backend, _ []string) error {
+	all, err := s.All()
+	if err != nil {
+		return err
+	}
+	ready := tracker.Ready(all, func(is tracker.Issue) tracker.Workflow {
+		w, err := workflowOf(is)
+		if err != nil {
+			return tracker.Workflow{} // nobody's turn: it is listed under "" until its workflow is found
+		}
+		return w
+	})
+	if len(ready) == 0 {
+		fmt.Println("nothing is ready: every open issue is blocked, or there are none (`adn issue list` shows them all)")
+		return nil
+	}
+	actors := make([]string, 0, len(ready))
+	for a := range ready {
+		actors = append(actors, a)
+	}
+	sort.Strings(actors)
+	for _, a := range actors {
+		fmt.Printf("%s:\n", a)
+		for _, is := range ready[a] {
+			fmt.Print("  ")
+			printIssue(is, false)
+		}
+	}
+	return nil
+}
+
+func knownRole(cfg config.Config, r string) bool {
+	return slices.Contains(branch.Roles(cfg), r)
+}
+
+// repoDir is the main checkout of the repo the command runs in, shared by
+// all its worktrees.
+func repoDir() string {
+	common, err := gitOut(".", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return ""
+	}
+	return filepath.Dir(common)
+}
+
+func issueNew(s tracker.Backend, args []string) error {
+	var o newOpts
+	fs, err := parseFlags("issue new", o.define, args)
+	if err != nil {
+		return err
+	}
+	as, typ, parent, branchName := &o.as, &o.typ, &o.parent, &o.branch
+	cfg, err := load()
+	if err != nil {
+		return fmt.Errorf("run inside the repo the issue is for: %w", err)
+	}
+	for _, a := range fs.Args() {
+		if strings.HasPrefix(a, "--") {
+			return fmt.Errorf("%q comes after the title, so it would be read as part of it; put every flag before the title", a)
+		}
+	}
+	if fs.NArg() == 0 || !knownRole(cfg, *as) {
+		return fmt.Errorf("usage: issue new --as ROLE --type TYPE TITLE (ROLE one of %v)", branch.Roles(cfg))
+	}
+	flow, flowHash, err := currentWorkflow(cfg)
+	if err != nil {
+		return err
+	}
+	start, err := flow.StartOf(*typ)
+	if err != nil {
+		return err
+	}
+	var blockers []int
+	if o.blocked != "" {
+		for b := range strings.SplitSeq(o.blocked, ",") {
+			n, err := issueNumber(strings.TrimSpace(b))
+			if err != nil {
+				return fmt.Errorf("--blocked-by: %w", err)
+			}
+			blockers = append(blockers, n)
+		}
+	}
+	warnSimilar(s, cfg.Name, strings.Join(fs.Args(), " "))
+	is, err := s.Create(func(id int) tracker.Issue {
+		return tracker.Issue{Title: strings.Join(fs.Args(), " "), Type: *typ, Repo: cfg.Name, Dir: repoDir(),
+			State: start, Parent: *parent, BlockedBy: blockers, CreatedBy: *as, Branch: *branchName, Workflow: flowHash}
+	})
+	if err != nil {
+		return err
+	}
+	printIssue(is, false)
+	return nil
+}
+
+func issueMove(s tracker.Backend, args []string) error {
+	if len(args) < 2 || strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[1], "-") {
+		return fmt.Errorf("usage: adn issue move N STATE --as ROLE [flags]: the number and the state come first")
+	}
+	id, err := issueNumber(args[0])
+	if err != nil {
+		return err
+	}
+	to := args[1]
+	var o moveOpts
+	fs, err := parseFlags("issue move", o.define, args[2:])
+	if err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected %q; quote a reason with spaces as one argument, e.g. --reason \"the spec is silent on refunds\"", fs.Args())
+	}
+	if o.as == "" {
+		return fmt.Errorf("--as is required: the role making the move")
+	}
+	given := 0
+	for _, v := range []string{o.evidence, o.reason, o.spec} {
+		if v != "" {
+			given++
+		}
+	}
+	if given > 1 {
+		return fmt.Errorf("give at most one of --evidence, --reason and --spec; a move records one piece of evidence")
+	}
+	as, evFile, reason, spec, spinOff := &o.as, &o.evidence, &o.reason, &o.spec, &o.spinOff
+	current, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	if *as != "person" {
+		if f := issueFindings(s, current); len(f) > 0 {
+			return fmt.Errorf("audit: #%d's record does not hold up, so no agent may move it:\n  %s\na person pulls it with `issue move %d needs-person --as person --reason ...`", id, strings.Join(f, "\n  "), id)
+		}
+	}
+	p, err := proof(current, *evFile, *reason, *spec)
+	if err != nil {
+		return err
+	}
+	if *as == "person" {
+		if p.ActedFor, err = confirmPerson(id); err != nil {
+			return err
+		}
+	}
+	w, err := workflowOf(current)
+	if err != nil {
+		return err
+	}
+	var checks []string
+	if e, err := w.Edge(current.State, to); err == nil {
+		checks = e.Checks
+	}
+	if slices.Contains(checks, tracker.CheckSpecIDsUnique) {
+		if cfg, err := load(); err == nil {
+			if c := specCollisions(cfg); len(c) > 0 {
+				for _, p := range c {
+					fmt.Println(p)
+				}
+				return fmt.Errorf("spec IDs collide with another open branch")
+			}
+		}
+	}
+	if err := branchChecks(current, checks); err != nil {
+		return err
+	}
+	var redEvent *tracker.Event
+	if slices.Contains(checks, tracker.CheckRed) {
+		cfg, err := load()
+		if err != nil {
+			return err
+		}
+		e, err := redCheck(cfg, current.State)
+		if err != nil {
+			return err
+		}
+		redEvent = &e
+	}
+	cur, _ := gitOut(".", "rev-parse", "--abbrev-ref", "HEAD")
+	var note string
+	is, err := s.Update(id, func(is tracker.Issue) (tracker.Issue, error) {
+		if redEvent != nil {
+			is.History = append(is.History, *redEvent)
+		}
+		next, n, err := tracker.Move(is, w, to, *as, p, time.Now().UTC())
+		note = n
+		if err == nil && next.Branch == "" && to == w.BuildState && cur != "" && cur != "HEAD" {
+			if cfg, cerr := load(); cerr == nil && cur != cfg.Main {
+				next.Branch = cur
+			}
+		}
+		return next, err
+	})
+	if err != nil {
+		return err
+	}
+	if note != "" {
+		fmt.Println(note)
+	}
+	printIssue(is, false)
+	if *spinOff != "" {
+		warnSimilar(s, is.Repo, *spinOff)
+		cfg, err := load()
+		if err != nil {
+			return err
+		}
+		flow, flowHash, err := currentWorkflow(cfg)
+		if err != nil {
+			return err
+		}
+		start, err := flow.StartOf("feature")
+		if err != nil {
+			return fmt.Errorf("--spin-off files a feature: %w", err)
+		}
+		child, err := s.Create(func(int) tracker.Issue {
+			return tracker.Issue{Title: *spinOff, Type: "feature", Repo: is.Repo, Dir: is.Dir, State: start, Parent: is.ID, CreatedBy: *as, Workflow: flowHash,
+				History: []tracker.Event{{To: start, Actor: *as, Evidence: p.Ref, EvidenceHash: p.Hash, Note: fmt.Sprintf("spun off from #%d", is.ID), At: time.Now().UTC()}}}
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Print("spun off: ")
+		printIssue(child, false)
+	}
+	return nil
+}
+
+// branchChecks runs the checks a move lists that look at the branch: its
+// rules, whether it includes main, and overlap with branches waiting to
+// merge.
+func branchChecks(is tracker.Issue, checks []string) error {
+	wants := func(c string) bool { return slices.Contains(checks, c) }
+	if !wants(tracker.CheckBranchRules) && !wants(tracker.CheckIncludesMain) && !wants(tracker.CheckNoOverlap) {
+		return nil
+	}
+	st, problems, err := readBranch("")
+	if err != nil {
+		return err
+	}
+	if wants(tracker.CheckBranchRules) {
+		if len(problems) > 0 {
+			for _, p := range problems {
+				fmt.Println(p)
+			}
+			return fmt.Errorf("`adn branch` has %d problem(s)", len(problems))
+		}
+		if err := tracker.CompoundNoneRefused(is, branch.CompoundNoneOnly(st.commits)); err != nil {
+			return err
+		}
+	}
+	if wants(tracker.CheckIncludesMain) && !branch.Contains(".", st.cfg.Main) {
+		return fmt.Errorf("the branch does not contain the tip of %s; rebase it, rerun the gate, then move", st.cfg.Main)
+	}
+	if wants(tracker.CheckNoOverlap) {
+		blocking, _, err := overlapsHere(st)
+		if err != nil {
+			return err
+		}
+		if len(blocking) > 0 {
+			return fmt.Errorf("overlap: %s", strings.Join(blocking, "; "))
+		}
+	}
+	return nil
+}
+
+var ttyPath = "/dev/tty"
+
+// confirmPerson: a person move needs a person at a terminal, or an explicit,
+// recorded statement that an agent is acting for them.
+func confirmPerson(id int) (string, error) {
+	if why := os.Getenv("ANDON_ACT_FOR_PERSON"); why != "" {
+		if len(strings.Fields(why)) < 3 {
+			return "", fmt.Errorf("ANDON_ACT_FOR_PERSON needs a reason of at least three words")
+		}
+		return why, nil
+	}
+	typed, err := askAtTerminal(fmt.Sprintf("You are moving #%d as the person. Type %d to confirm: ", id, id))
+	if errors.Is(err, errNoTerminal) {
+		return "", fmt.Errorf("a person move needs a person at a terminal; this process has none. The person runs this same command in their own terminal and confirms by typing the issue number. An agent stops here and asks the person to run it; ANDON_ACT_FOR_PERSON is only for testing andon itself, with no person involved")
+	}
+	if err != nil || typed != strconv.Itoa(id) {
+		return "", fmt.Errorf("not confirmed")
+	}
+	return "", nil
+}
+
+var errNoTerminal = errors.New("no terminal")
+
+// askAtTerminal asks the person a question at the controlling terminal and
+// returns the word typed. It reads the terminal, not stdin: a pipe or
+// /dev/null cannot answer, and a process with no terminal, such as an
+// agent's shell, cannot open one. Tests replace it.
+var askAtTerminal = func(question string) (string, error) {
+	tty, err := os.OpenFile(ttyPath, os.O_RDWR, 0)
+	if err != nil {
+		return "", errNoTerminal
+	}
+	defer func() { _ = tty.Close() }()
+	if _, err := io.WriteString(tty, question); err != nil {
+		return "", fmt.Errorf("asking at the terminal: %w", err)
+	}
+	var typed string
+	if _, err := fmt.Fscanln(tty, &typed); err != nil {
+		return "", fmt.Errorf("no answer")
+	}
+	return typed, nil
+}
+
+// confirmSettingsCommit: a person commit that changes andon's own
+// settings needs the person to confirm it at a terminal. There is no
+// variable to get past this: an agent claiming to be the person is exactly
+// what it stops.
+func confirmSettingsCommit(files []string) error {
+	typed, err := askAtTerminal(fmt.Sprintf("This commit, as the person, changes andon's own settings: %s. Agents never make this commit. Type yes to confirm: ", strings.Join(files, ", ")))
+	if errors.Is(err, errNoTerminal) {
+		return fmt.Errorf("a commit marked `Role: person` that changes andon's settings (%s) needs the person to confirm it at a terminal; this process has none. The person makes this commit in their own terminal. An agent stops here and asks the person; nothing lets an agent past this", strings.Join(files, ", "))
+	}
+	if err != nil || typed != "yes" {
+		return fmt.Errorf("not confirmed; nothing was committed")
+	}
+	return nil
+}
+
+// proof turns flags into evidence, verifying what can be verified: a gate
+// file must prove a pass for the repo's current tree, a spec ID must exist
+// in this repo's standing spec, and every file goes to the evidence store.
+func proof(is tracker.Issue, file, reason, spec string) (tracker.Proof, error) {
+	switch {
+	case file != "":
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return tracker.Proof{}, err
+		}
+		if len(strings.TrimSpace(string(b))) == 0 {
+			return tracker.Proof{}, fmt.Errorf("evidence file %s is empty", file)
+		}
+		p := tracker.Proof{Kind: tracker.FileEv, Ref: filepath.Base(file)}
+		if strings.HasPrefix(string(b), gate.Header) {
+			_, tree, err := gate.Verify(b)
+			if err != nil {
+				return tracker.Proof{}, err
+			}
+			p.Kind, p.Tree = tracker.GateEv, tree
+		}
+		if p.Hash, err = evStore().Put(file); err != nil {
+			return tracker.Proof{}, err
+		}
+		return p, nil
+	case spec != "":
+		cfg, err := load()
+		if err != nil {
+			return tracker.Proof{}, fmt.Errorf("--spec is checked against the repo you run in: %w", err)
+		}
+		if cfg.Name != is.Repo {
+			return tracker.Proof{}, fmt.Errorf("#%d is for %s; this is %s", is.ID, is.Repo, cfg.Name)
+		}
+		tr, _ := check.TraceSpec(os.DirFS("."), cfg, nil)
+		if slices.Contains(tr.IDs, spec) {
+			b, _ := os.ReadFile(cfg.Spec)
+			return tracker.Proof{Kind: tracker.SpecEv, Ref: spec, Hash: gate.Hash(b)}, nil
+		}
+		return tracker.Proof{}, fmt.Errorf("%s is not in %s; add it (as pm) and commit first", spec, cfg.Spec)
+	case reason != "":
+		return tracker.Proof{Kind: tracker.ReasonEv, Ref: reason}, nil
+	}
+	return tracker.Proof{}, nil
+}
+
+func issueBrief(s tracker.Backend, args []string) error {
+	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
+		return fmt.Errorf("usage: adn issue brief N [--dir DIR]: the number comes first")
+	}
+	id, err := issueNumber(args[0])
+	if err != nil {
+		return err
+	}
+	var o briefOpts
+	fs, err := parseFlags("issue brief", o.define, args[1:])
+	if err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected %q; `adn issue brief` takes one issue number", fs.Args())
+	}
+	dir := &o.dir
+	is, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	w, err := workflowOf(is)
+	if err != nil {
+		return err
+	}
+	role := w.Next(is.State)
+	if role == "person" || is.State == tracker.Done {
+		return fmt.Errorf("#%d is %s; the next step is the person's, not an agent's: %s", id, is.State, personNext(is, w))
+	}
+	if *dir == "" {
+		*dir = worktreeFor(is)
+	}
+	common, contract, err := instructions(*dir, role)
+	if err != nil {
+		return err
+	}
+	self, _ := os.Executable()
+	fmt.Printf("You are the %s for issue #%d.\n\n", role, id)
+	fmt.Printf("Work in: %s\n", *dir)
+	if is.Branch != "" {
+		fmt.Printf("Branch: %s (already checked out there; commit only to it, never to the main branch)\n", is.Branch)
+	} else if cur, err := gitOut(*dir, "rev-parse", "--abbrev-ref", "HEAD"); err == nil && cur != "HEAD" && cur != mainBranch(*dir) {
+		fmt.Printf("Branch: none recorded yet; %s is on branch %s. If that branch is for this issue, keep working on it: andon records it on the issue when it enters %s from there. Never commit to the main branch.\n", *dir, cur, w.BuildState)
+	} else {
+		fmt.Printf("Branch: none recorded yet. Never commit to the main branch. If you will commit, check out a branch of your own first (git switch -c issue-%d); andon records it on the issue when it enters %s from that branch. If you cannot create a branch, stop and ask the person.\n", is.ID, w.BuildState)
+	}
+	fmt.Printf("Start every shell command with this, so `adn` and the git hooks work:\n\n    export PATH=%s:$PATH ANDON_TRACKER=%s ANDON_EVIDENCE=%s\n\n",
+		filepath.Dir(self), os.Getenv("ANDON_TRACKER"), evStore().Dir)
+	fmt.Println("## The issue")
+	fmt.Println()
+	printIssue(is, true)
+	fmt.Printf("\nEvidence files are in the evidence store, named by hash: %s/<hash><ext>\n\n", evStore().Dir)
+	fmt.Println(string(common))
+	fmt.Println(string(contract))
+	return nil
+}
+
+// mainBranch is the branch work merges into in dir, "main" if unknown.
+func mainBranch(dir string) string {
+	if cfg, err := config.Load(dir); err == nil {
+		return cfg.Main
+	}
+	return "main"
+}
+
+// personNext says which command the person runs next on an issue.
+func personNext(is tracker.Issue, w tracker.Workflow) string {
+	switch is.State {
+	case tracker.Done:
+		return "nothing; it is done"
+	case tracker.NeedsPerson:
+		return fmt.Sprintf("they decide what happens and run `adn issue move %d STATE --as person --reason \"...\"` to put it in any state", is.ID)
+	}
+	var cmds []string
+	for _, e := range w.Moves {
+		if e.From == is.State {
+			cmds = append(cmds, fmt.Sprintf("`adn issue move %d %s --as person`", is.ID, e.To))
+		}
+	}
+	return "they run " + strings.Join(cmds, " or ") + " in their own terminal"
+}
+
+// instructions are the shared and the role's own instructions for a brief:
+// the repo's files when its andon.yaml lists roles, otherwise the copies
+// built into andon.
+func instructions(dir, role string) (common, own []byte, err error) {
+	cfg, cerr := config.Load(dir)
+	if cerr != nil || len(cfg.Roles) == 0 {
+		common, _ = scaffold.BuiltinRole("common")
+		own, err = scaffold.BuiltinRole(role)
+		if err != nil {
+			return nil, nil, fmt.Errorf("no built-in instructions for role %q, and the repo's andon.yaml lists no roles", role)
+		}
+		return common, own, nil
+	}
+	r, ok := cfg.Roles[role]
+	if !ok {
+		return nil, nil, fmt.Errorf("the next step belongs to %q, which is not a role in %s's andon.yaml; a person adds it, or moves the issue", role, dir)
+	}
+	if cfg.SharedInstructions != "" {
+		if common, err = os.ReadFile(filepath.Join(dir, cfg.SharedInstructions)); err != nil {
+			return nil, nil, fmt.Errorf("shared_instructions: %w", err)
+		}
+	}
+	if own, err = os.ReadFile(filepath.Join(dir, r.Instructions)); err != nil {
+		return nil, nil, fmt.Errorf("roles: %s: instructions: %w", role, err)
+	}
+	return common, own, nil
+}
+
+// worktreeFor finds the checkout where the issue's branch is checked out,
+// falling back to the repo's main checkout.
+func worktreeFor(is tracker.Issue) string {
+	if is.Branch == "" || is.Dir == "" {
+		return is.Dir
+	}
+	out, err := gitOut(is.Dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return is.Dir
+	}
+	path := ""
+	for line := range strings.SplitSeq(out, "\n") {
+		if v, ok := strings.CutPrefix(line, "worktree "); ok {
+			path = v
+		}
+		if line == "branch refs/heads/"+is.Branch {
+			return path
+		}
+	}
+	return is.Dir
+}
+
+func printIssue(is tracker.Issue, full bool) {
+	w, err := workflowOf(is)
+	next := w.Next(is.State)
+	if next == "" {
+		next = "nobody"
+	}
+	if err != nil {
+		next = "? (" + err.Error() + ")"
+	}
+	fmt.Printf("#%d [%s] %s (%s, %s) next: %s\n", is.ID, is.State, is.Title, is.Type, is.Repo, next)
+	if !full {
+		return
+	}
+	if is.Branch != "" {
+		fmt.Printf("  branch: %s\n", is.Branch)
+	}
+	if is.Parent != 0 {
+		fmt.Printf("  parent: #%d\n", is.Parent)
+	}
+	for _, e := range is.History {
+		line := fmt.Sprintf("  %s  %-10s %s → %s", e.At.Format("15:04:05"), e.Actor, e.From, e.To)
+		switch {
+		case e.EvidenceHash != "" && len(e.EvidenceHash) >= 12:
+			line += fmt.Sprintf("  evidence: %s (%.12s)", e.Evidence, e.EvidenceHash)
+		case e.Evidence != "":
+			line += "  " + e.Evidence
+		}
+		if e.Note != "" {
+			line += "  (" + e.Note + ")"
+		}
+		if e.ActedFor != "" {
+			line += "  [an agent acted for the person: " + e.ActedFor + "]"
+		}
+		fmt.Println(line)
+	}
+	for k, v := range is.Returns {
+		fmt.Printf("  returns %s: %d of %d\n", k, v, w.MaxReturns)
+	}
+}
+
+func gitOut(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// warnSimilar names open issues that look like the one being filed. The
+// filer decides; a duplicate is cheaper to close than to build twice.
+func warnSimilar(s tracker.Backend, repo, title string) {
+	all, err := s.All()
+	if err != nil {
+		return
+	}
+	for _, o := range tracker.Similar(repo, title, all) {
+		fmt.Printf("note: #%d (%s) looks like the same issue: %q; if it is, add to it instead\n", o.ID, o.State, o.Title)
+	}
+}
+
+// auditFindings is everything the audit can find in the repo it runs in and
+// its issues: commits since adoption that break the commit rules, issue
+// histories that do not replay through the graph, and evidence that is gone
+// or changed.
+func auditFindings() []string {
+	cfg, err := load()
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var out []string
+	commits, err := branch.Read(".", cfg.AdoptedAt)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	for _, p := range branch.Audit(cfg, commits) {
+		out = append(out, p.String())
+	}
+	added, err := branch.Added(".", cfg.AdoptedAt)
+	if err != nil {
+		return append(out, err.Error())
+	}
+	for _, c := range commits {
+		for path, text := range added[c.Hash] {
+			if glob.Any(cfg.Ignore, path) {
+				continue
+			}
+			for _, f := range secrets.Scan(path, text) {
+				out = append(out, fmt.Sprintf("secret: %.7s: adds what looks like a %s to %s; rotate it, it is in the history", c.Hash, f.Kind, path))
+			}
+		}
+	}
+	if os.Getenv("ANDON_TRACKER") == "" {
+		return out
+	}
+	s, err := store()
+	if err != nil {
+		return append(out, err.Error())
+	}
+	all, err := s.All()
+	if err != nil {
+		return append(out, err.Error())
+	}
+	for _, is := range all {
+		if is.Repo == cfg.Name {
+			out = append(out, issueFindings(s, is)...)
+		}
+	}
+	return out
+}
+
+// issueFindings audits one issue: its history replays, each piece of
+// evidence it names is still in the store with the bytes it was hashed from,
+// and, where the tracker can tell, nothing changed it around andon.
+func issueFindings(s tracker.Backend, is tracker.Issue) []string {
+	w, err := workflowOf(is)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	out := tracker.Audit(is, w)
+	if v, ok := s.(tracker.Verifier); ok {
+		out = append(out, v.Verify(is)...)
+	}
+	for i, e := range is.History {
+		// A move that takes a spec ID records the spec file's hash, not a
+		// stored file.
+		if edge, err := w.Edge(e.From, e.To); e.EvidenceHash == "" || (err == nil && slices.Equal(edge.Accepts, []string{tracker.SpecEv})) {
+			continue
+		}
+		if err := evStore().Verify(e.EvidenceHash, e.Evidence); err != nil {
+			out = append(out, fmt.Sprintf("#%d event %d: %v", is.ID, i+1, err))
+		}
+	}
+	return out
+}
+
+func cmdAudit() error {
+	findings := auditFindings()
+	if len(findings) == 0 {
+		fmt.Println("audit: ok")
+		return nil
+	}
+	for _, f := range findings {
+		fmt.Println("audit:", f)
+	}
+	return fmt.Errorf("audit: %d finding(s)", len(findings))
+}
+
+// guide prints docs/process/guide.md with its tables filled from the rules
+// andon enforces: the graph, the lanes for cfg, and the caps.
+func guide(w io.Writer, cfg config.Config) error {
+	flow := cfg.Flow()
+	lanes := branch.Lanes(cfg)
+	var lines []string
+	for _, r := range cfg.RoleNames() {
+		l := fmt.Sprintf("- **%s** writes %s", r, strings.Join(slices.Compact(slices.Sorted(slices.Values(lanes[r].Write))), ", "))
+		if len(lanes[r].NeverWrite) > 0 {
+			l += "; never " + strings.Join(slices.Compact(slices.Sorted(slices.Values(lanes[r].NeverWrite))), ", ")
+		}
+		lines = append(lines, l)
+	}
+	lines = append(lines, "- **person** writes anything")
+	types := slices.Sorted(maps.Keys(flow.Start))
+	var checks []string
+	for _, c := range slices.Sorted(maps.Keys(tracker.CheckNames)) {
+		checks = append(checks, fmt.Sprintf("- `%s`: %s", c, tracker.CheckNames[c]))
+	}
+	here := "This repo's" // outside a repo, cmdGuide passes the defaults, which have no name
+	if cfg.Name == "" {
+		here = "The built-in"
+	}
+	out := strings.NewReplacer(
+		"{{here}}", here,
+		"{{version}}", versionString(version, builtFrom, buildInfo()),
+		"{{flow}}", flowSection(flow),
+		"{{moves}}", movesTable(flow),
+		"{{states}}", statesTable(flow),
+		"{{roles}}", strings.Join(cfg.RoleNames(), ", "),
+		"{{types}}", strings.Join(types, ", "),
+		"{{checks}}", strings.Join(checks, "\n"),
+		"{{lanes}}", strings.Join(lines, "\n"),
+		"{{returns}}", strconv.Itoa(flow.MaxReturns),
+		"{{passes}}", strconv.Itoa(flow.MaxPasses),
+		"{{build}}", flow.BuildState,
+		"{{builder}}", flow.Next(flow.BuildState),
+		"{{usage}}", strings.TrimSpace(reference()),
+	).Replace(andon.Guide)
+	// The drawing names the caps too.
+	out = strings.NewReplacer("{{returns}}", strconv.Itoa(flow.MaxReturns)).Replace(out)
+	_, err := io.WriteString(w, out)
+	return err
+}
+
+// flowSection is the drawing of the built-in workflow, or, for a repo that
+// changed it, a listing generated from its andon.yaml.
+func flowSection(w tracker.Workflow) string {
+	if w.Equal(tracker.Default()) {
+		return "A feature or task starts on the left; a bug starts on the right. Each arrow\n" +
+			"is one move. Beside each arrow is the role that makes it and the evidence it\n" +
+			"must hand over. Square brackets mark a check andon runs before it\n" +
+			"allows the move.\n\n```text\n" + andon.BuiltinFlow + "```"
+	}
+	var b strings.Builder
+	b.WriteString("This repo has its own workflow, so this listing is generated from its\n")
+	b.WriteString("`andon.yaml`. Each state shows whose turn it is, then every move out of it,\n")
+	b.WriteString("with the evidence it needs and the checks andon runs first.\n\n```text\n")
+	for _, typ := range slices.Sorted(maps.Keys(w.Start)) {
+		fmt.Fprintf(&b, "a new %s starts in %s\n", typ, w.Start[typ])
+	}
+	b.WriteString("\n")
+	for _, st := range w.StateOrder() {
+		if st == tracker.Done {
+			b.WriteString("done           the end\n")
+			continue
+		}
+		fmt.Fprintf(&b, "%-14s %s's turn\n", st, w.Next(st))
+		if st == tracker.NeedsPerson {
+			b.WriteString("    -> any state, by the person\n")
+		}
+		for _, e := range w.Moves {
+			if e.From != st {
+				continue
+			}
+			line := "    -> " + e.To
+			if e.Rework {
+				line += " (back)"
+			}
+			if len(e.Accepts) > 0 {
+				line += "   needs: " + strings.Join(e.Accepts, " or ")
+			}
+			if len(e.Checks) > 0 {
+				line += "   checks: " + strings.Join(e.Checks, ", ")
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+	b.WriteString("```")
+	return b.String()
+}
+
+func statesTable(w tracker.Workflow) string {
+	rows := []string{"| state | whose turn | meaning |", "|---|---|---|"}
+	for _, st := range w.StateOrder() {
+		means := w.States[st].Means
+		switch st {
+		case tracker.NeedsPerson:
+			means = "stuck: only the person can decide what happens next"
+		case tracker.Done:
+			means = "finished and merged"
+		}
+		who := w.Next(st)
+		if who == "" {
+			who = "nobody"
+		}
+		rows = append(rows, fmt.Sprintf("| %s | %s | %s |", st, who, means))
+	}
+	return strings.Join(rows, "\n")
+}
+
+func movesTable(w tracker.Workflow) string {
+	rows := []string{"| move | who | evidence | what andon checks first |", "|---|---|---|---|"}
+	for _, e := range w.Moves {
+		var ev []string
+		for _, k := range e.Accepts {
+			ev = append(ev, tracker.Describe(k))
+		}
+		if len(ev) == 0 {
+			ev = []string{"none"}
+		}
+		var checks []string
+		if e.Actor == "person" {
+			checks = append(checks, "a person confirms at the terminal")
+		}
+		for _, c := range e.Checks {
+			checks = append(checks, tracker.CheckNames[c])
+		}
+		if len(checks) == 0 {
+			checks = []string{"nothing more"}
+		}
+		who := e.Actor
+		if e.Rework {
+			who += " (rework)"
+		}
+		rows = append(rows, fmt.Sprintf("| %s → %s | %s | %s | %s |", e.From, e.To, who, strings.Join(ev, ", or "), strings.Join(checks, "; ")))
+	}
+	return strings.Join(rows, "\n")
+}
+
+func cmdGuide() error {
+	cfg, err := load()
+	if err != nil {
+		cfg = config.Defaults() // outside a repo: the default lanes
+	}
+	return guide(os.Stdout, cfg)
+}
+
+// Set at release time with -ldflags "-X main.version=... -X main.builtFrom=...".
+var (
+	version   = "dev"
+	builtFrom = "" // the commit
+)
+
+func cmdVersion() error {
+	fmt.Println("adn", versionString(version, builtFrom, buildInfo()))
+	return nil
+}
+
+// buildInfo is what the Go toolchain recorded in this binary.
+func buildInfo() *debug.BuildInfo {
+	info, _ := debug.ReadBuildInfo()
+	return info
+}
+
+// versionString names andon that is running: the release version and
+// commit when a release build set them; otherwise what the Go toolchain
+// recorded, the module version (go install ...@v1.2.3) or the commit the
+// binary was built from (go build in a checkout), marked "modified" when
+// the checkout had uncommitted changes; "dev" when nothing is known.
+func versionString(version, commit string, info *debug.BuildInfo) string {
+	if version != "dev" {
+		if commit == "" {
+			return version
+		}
+		return fmt.Sprintf("%s (%s)", version, commit)
+	}
+	if info == nil {
+		return version
+	}
+	settings := map[string]string{}
+	for _, s := range info.Settings {
+		settings[s.Key] = s.Value
+	}
+	rev := settings["vcs.revision"]
+	// A tagged module version, unless it is the pseudo-version Go makes up
+	// for a checkout, which names the same commit.
+	if v := info.Main.Version; v != "" && v != "(devel)" && (rev == "" || !strings.Contains(v, rev[:min(12, len(rev))])) {
+		return v
+	}
+	if rev == "" {
+		return version
+	}
+	out := fmt.Sprintf("dev (%.7s", rev)
+	if settings["vcs.modified"] == "true" {
+		out += ", modified"
+	}
+	return out + ")"
+}

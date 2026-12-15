@@ -1,0 +1,41 @@
+# Release builds of andon. Publish with scripts/release.sh (docs/ops/release.md);
+# try one locally with: goreleaser release --snapshot --clean
+version: 2
+
+project_name: andon
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: adn
+    main: ./cmd/adn
+    binary: adn
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X main.builtFrom={{.ShortCommit}}
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+      - LICENSE
+      - docs/setup.md
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  github:
+    owner: dvhthomas
+    name: andon
+
+changelog:
+  sort: asc

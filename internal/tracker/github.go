@@ -1,0 +1,452 @@
+package tracker
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// GitHub keeps issues in a GitHub repo, through the gh CLI. Andon is
+// its only writer (docs/adr/2026-12-13-andon-writes-to-the-tracker.md):
+//
+//   - each issue is a GitHub issue labelled `adn` and `adn:<state>`;
+//   - andon's full record of the issue is a comment it posts on every
+//     change, so the latest record comment is the issue, and the earlier ones
+//     are its history on GitHub;
+//   - blockers and the parent use GitHub's own dependencies and sub-issues;
+//   - a done issue is closed.
+//
+// Run executes gh with the given stdin; tests replace it.
+type GitHub struct {
+	Repo string
+	Run  func(stdin []byte, args ...string) ([]byte, error)
+}
+
+// Backend is what andon needs from a tracker. Local and GitHub are the
+// two there are.
+type Backend interface {
+	All() ([]Issue, error)
+	Get(id int) (Issue, error)
+	Create(fn func(id int) Issue) (Issue, error)
+	Update(id int, fn func(Issue) (Issue, error)) (Issue, error)
+}
+
+// Verifier is a backend that can tell whether its own records were changed
+// around andon. The audit asks it.
+type Verifier interface {
+	Verify(is Issue) []string
+}
+
+const (
+	recordMarker = "<!-- andon-record -->"
+	baseLabel    = "andon"
+	statePrefix  = "andon:"
+)
+
+func stateLabel(state string) string { return statePrefix + state }
+
+func (g GitHub) gh(stdin []byte, args ...string) ([]byte, error) {
+	out, err := g.Run(stdin, args...)
+	if err != nil {
+		return out, fmt.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, bytes.TrimSpace(out))
+	}
+	return out, nil
+}
+
+func (g GitHub) ensureLabel(name string) error {
+	_, err := g.gh(nil, "label", "create", name, "--repo", g.Repo, "--force",
+		"--description", "managed by andon; change it only with `adn issue move`")
+	return err
+}
+
+// All reads every issue andon manages in the repo.
+func (g GitHub) All() ([]Issue, error) {
+	out, err := g.gh(nil, "issue", "list", "--repo", g.Repo, "--label", baseLabel, "--state", "all",
+		"--limit", "10000", "--json", "number", "--jq", ".[].number")
+	if err != nil {
+		return nil, err
+	}
+	var nums []int
+	for f := range strings.FieldsSeq(string(out)) {
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			return nil, fmt.Errorf("issue number %q: %w", f, err)
+		}
+		nums = append(nums, n)
+	}
+	// GitHub's listings lag a new issue by seconds; a lookup by number does
+	// not. Numbers are sequential, so look past the newest listed until one
+	// does not exist yet.
+	recent, err := g.unlisted(slices.Max(append(nums, 0)) + 1)
+	if err != nil {
+		return nil, err
+	}
+	var all []Issue
+	for _, n := range append(nums, recent...) {
+		is, err := g.Get(n)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, is)
+	}
+	slices.SortFunc(all, func(a, b Issue) int { return a.ID - b.ID })
+	return all, nil
+}
+
+// unlisted returns the andon issues numbered from n up to the first number
+// GitHub has not used yet. Pull requests share the numbering and are skipped,
+// as are deleted issues.
+func (g GitHub) unlisted(n int) ([]int, error) {
+	var out []int
+	for ; ; n++ {
+		raw, err := g.Run(nil, "api", fmt.Sprintf("repos/%s/issues/%d", g.Repo, n),
+			"--jq", `{labels: [.labels[].name], pr: (.pull_request != null)}`)
+		switch {
+		case err != nil && bytes.Contains(raw, []byte("HTTP 404")):
+			return out, nil
+		case err != nil && bytes.Contains(raw, []byte("HTTP 410")):
+			continue // deleted
+		case err != nil:
+			return nil, fmt.Errorf("gh api issue %d: %w: %s", n, err, bytes.TrimSpace(raw))
+		}
+		var meta struct {
+			Labels []string
+			PR     bool
+		}
+		if err := json.Unmarshal(bytes.TrimSpace(raw), &meta); err != nil {
+			return nil, fmt.Errorf("issue %d: %w", n, err)
+		}
+		if !meta.PR && slices.Contains(meta.Labels, baseLabel) {
+			out = append(out, n)
+		}
+	}
+}
+
+// comment is a comment as the GitHub API returns it.
+type comment struct {
+	ID        int64  `json:"id"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+func (g GitHub) records(id int) ([]comment, error) {
+	out, err := g.gh(nil, "api", fmt.Sprintf("repos/%s/issues/%d/comments", g.Repo, id), "--paginate",
+		"--jq", ".[] | {id, body, created_at, updated_at}")
+	if err != nil {
+		return nil, err
+	}
+	var recs []comment
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var c comment
+		if err := dec.Decode(&c); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return nil, fmt.Errorf("issue #%d comments: %w", id, err)
+		}
+		if strings.HasPrefix(c.Body, recordMarker) {
+			recs = append(recs, c)
+		}
+	}
+	return recs, nil
+}
+
+func parseRecord(body string) (Issue, error) {
+	_, rest, ok := strings.Cut(body, "```json\n")
+	raw, _, closed := strings.Cut(rest, "\n```")
+	if !ok || !closed {
+		return Issue{}, fmt.Errorf("record comment has no JSON block")
+	}
+	var is Issue
+	return is, json.Unmarshal([]byte(raw), &is)
+}
+
+func recordBody(is Issue) ([]byte, error) {
+	raw, err := json.MarshalIndent(is, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	what := fmt.Sprintf("#%d is %s", is.ID, is.State)
+	if n := len(is.History); n > 0 {
+		e := is.History[n-1]
+		what = fmt.Sprintf("#%d: %s → %s by %s", is.ID, e.From, e.To, e.Actor)
+	}
+	return fmt.Appendf(nil, "%s\n**andon record %d.** %s. Written by `adn`; do not edit, the audit checks it.\n\n```json\n%s\n```\n",
+		recordMarker, is.Version, what, raw), nil
+}
+
+// Get reads an issue: the latest record comment.
+func (g GitHub) Get(id int) (Issue, error) {
+	recs, err := g.records(id)
+	if err != nil {
+		return Issue{}, err
+	}
+	if len(recs) == 0 {
+		return Issue{}, fmt.Errorf("issue #%d in %s has no andon record", id, g.Repo)
+	}
+	return parseRecord(recs[len(recs)-1].Body)
+}
+
+func (g GitHub) post(is Issue) error {
+	body, err := recordBody(is)
+	if err != nil {
+		return err
+	}
+	_, err = g.gh(body, "issue", "comment", strconv.Itoa(is.ID), "--repo", g.Repo, "--body-file", "-")
+	return err
+}
+
+// Create opens a GitHub issue, then posts the first record. GitHub assigns
+// the number, so fn is called once for the title and once with the number.
+func (g GitHub) Create(fn func(id int) Issue) (Issue, error) {
+	draft := fn(0)
+	for _, l := range []string{baseLabel, stateLabel(draft.State)} {
+		if err := g.ensureLabel(l); err != nil {
+			return Issue{}, err
+		}
+	}
+	out, err := g.gh(nil, "issue", "create", "--repo", g.Repo, "--title", draft.Title,
+		"--body", "Managed by `adn`. Its state and history are andon record comments below; change it only with `adn issue move`.",
+		"--label", baseLabel, "--label", stateLabel(draft.State))
+	if err != nil {
+		return Issue{}, err
+	}
+	url := strings.TrimSpace(string(out))
+	n, err := strconv.Atoi(url[strings.LastIndex(url, "/")+1:])
+	if err != nil {
+		return Issue{}, fmt.Errorf("gh issue create printed %q, not an issue URL", url)
+	}
+	is := fn(n)
+	is.ID, is.Version = n, 1
+	if err := g.post(is); err != nil {
+		return Issue{}, err
+	}
+	if len(is.BlockedBy) > 0 || is.Parent != 0 {
+		args := []string{"issue", "edit", strconv.Itoa(n), "--repo", g.Repo}
+		if len(is.BlockedBy) > 0 {
+			var ids []string
+			for _, b := range is.BlockedBy {
+				ids = append(ids, strconv.Itoa(b))
+			}
+			args = append(args, "--add-blocked-by", strings.Join(ids, ","))
+		}
+		if is.Parent != 0 {
+			args = append(args, "--parent", strconv.Itoa(is.Parent))
+		}
+		if _, err := g.gh(nil, args...); err != nil {
+			return is, err
+		}
+	}
+	return is, nil
+}
+
+// Update reads the latest record, applies fn, and posts the result. Just
+// before posting it reads again: if another writer posted in between, the
+// update is refused rather than overwriting that change.
+func (g GitHub) Update(id int, fn func(Issue) (Issue, error)) (Issue, error) {
+	cur, err := g.Get(id)
+	if err != nil {
+		return Issue{}, err
+	}
+	next, err := fn(cur)
+	if err != nil {
+		return Issue{}, err
+	}
+	next.Version = cur.Version + 1
+	latest, err := g.Get(id)
+	if err != nil {
+		return Issue{}, err
+	}
+	if latest.Version != cur.Version {
+		return Issue{}, fmt.Errorf("#%d changed while this move was being made (record %d is now %d); run it again", id, cur.Version, latest.Version)
+	}
+	if next.State != cur.State {
+		if err := g.ensureLabel(stateLabel(next.State)); err != nil {
+			return Issue{}, err
+		}
+	}
+	if err := g.post(next); err != nil {
+		return Issue{}, err
+	}
+	return next, g.sync(next)
+}
+
+// ghMeta is an issue's GitHub state and label names.
+type ghMeta struct {
+	State  string
+	Labels []string
+}
+
+func (g GitHub) meta(id int) (ghMeta, error) {
+	raw, err := g.gh(nil, "api", fmt.Sprintf("repos/%s/issues/%d", g.Repo, id), "--jq", "{state, labels: [.labels[].name]}")
+	if err != nil {
+		return ghMeta{}, err
+	}
+	var m ghMeta
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &m); err != nil {
+		return ghMeta{}, fmt.Errorf("#%d: %w", id, err)
+	}
+	return m, nil
+}
+
+// sync makes GitHub show the record: its one state label, and closed exactly
+// when it is done. It also undoes a state label or close made by hand.
+func (g GitHub) sync(is Issue) error {
+	m, err := g.meta(is.ID)
+	if err != nil {
+		return err
+	}
+	want := stateLabel(is.State)
+	args := []string{"issue", "edit", strconv.Itoa(is.ID), "--repo", g.Repo}
+	edit := false
+	for _, l := range m.Labels {
+		if strings.HasPrefix(l, statePrefix) && l != want {
+			args, edit = append(args, "--remove-label", l), true
+		}
+	}
+	if !slices.Contains(m.Labels, want) {
+		args, edit = append(args, "--add-label", want), true
+	}
+	if edit {
+		if _, err := g.gh(nil, args...); err != nil {
+			return err
+		}
+	}
+	switch closed, done := m.State == "closed", is.State == "done"; {
+	case done && !closed:
+		_, err = g.gh(nil, "issue", "close", strconv.Itoa(is.ID), "--repo", g.Repo)
+	case closed && !done:
+		_, err = g.gh(nil, "issue", "reopen", strconv.Itoa(is.ID), "--repo", g.Repo)
+	}
+	return err
+}
+
+// Verify reports what was changed on GitHub around andon: record
+// comments edited or deleted, state labels the records do not explain, and
+// an open or closed issue against its state. is is the record as read.
+//
+// A person's move to needs-person is the record that they looked at the
+// issue, so edits and labels from before it are not reported again. Its time
+// is GitHub's, from the record comment, so the two clocks are the same.
+func (g GitHub) Verify(is Issue) []string {
+	var out []string
+	report := func(format string, args ...any) {
+		out = append(out, fmt.Sprintf("#%d on GitHub: ", is.ID)+fmt.Sprintf(format, args...))
+	}
+	recs, err := g.records(is.ID)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	// The records are the issue's states in order; each is one version on.
+	var states []string
+	parsed := make([]Issue, len(recs))
+	parseErr := make([]error, len(recs))
+	ack := ""
+	for i, c := range recs {
+		parsed[i], parseErr[i] = parseRecord(c.Body)
+		if h := parsed[i].History; parseErr[i] == nil && len(h) > 0 && h[len(h)-1].To == NeedsPerson && h[len(h)-1].Actor == "person" {
+			ack = c.CreatedAt
+		}
+	}
+	acknowledged := func(at string) bool { return ack != "" && !later(at, ack) }
+	for i, c := range recs {
+		if c.UpdatedAt != c.CreatedAt && !acknowledged(c.UpdatedAt) {
+			report("record comment %d was edited at %s", c.ID, c.UpdatedAt)
+		}
+		if parseErr[i] != nil {
+			report("record comment %d: %v", c.ID, parseErr[i])
+			continue
+		}
+		r := parsed[i]
+		if r.Version != i+1 {
+			report("record %d is version %d; a record was deleted or posted by hand", i+1, r.Version)
+		}
+		if len(states) == 0 || states[len(states)-1] != r.State {
+			states = append(states, r.State)
+		}
+	}
+	if n := len(recs); n == 0 || is.Version != n {
+		report("the record read (version %d) is not andon's latest (%d records)", is.Version, n)
+	}
+
+	// Every state label added must be a state the records entered, in order.
+	tl, err := g.gh(nil, "api", fmt.Sprintf("repos/%s/issues/%d/timeline", g.Repo, is.ID), "--paginate",
+		"--jq", `.[] | select(.event == "labeled" or .event == "unlabeled") | {event, label: .label.name, created_at}`)
+	if err != nil {
+		return append(out, err.Error())
+	}
+	dec := json.NewDecoder(bytes.NewReader(tl))
+	next := 0
+	for {
+		var e struct {
+			Event, Label string
+			CreatedAt    string `json:"created_at"`
+		}
+		if err := dec.Decode(&e); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return append(out, fmt.Sprintf("#%d timeline: %v", is.ID, err))
+		}
+		if e.Event != "labeled" || !strings.HasPrefix(e.Label, statePrefix) {
+			continue
+		}
+		state := strings.TrimPrefix(e.Label, statePrefix)
+		if next < len(states) && states[next] == state {
+			next++
+			continue
+		}
+		if acknowledged(e.CreatedAt) {
+			continue
+		}
+		report("label %s was added, but andon's records do not move the issue there", e.Label)
+	}
+
+	// Now: one state label, the record's, and closed exactly when done.
+	m, err := g.meta(is.ID)
+	if err != nil {
+		return append(out, err.Error())
+	}
+	for _, l := range m.Labels {
+		if strings.HasPrefix(l, statePrefix) && l != stateLabel(is.State) {
+			report("has label %s, but its state is %s", l, is.State)
+		}
+	}
+	if closed := m.State == "closed"; closed != (is.State == "done") {
+		report("is %s but its state is %s", m.State, is.State)
+	}
+	return out
+}
+
+// GHCLI runs the gh CLI. On failure the error carries gh's stderr.
+func GHCLI(stdin []byte, args ...string) ([]byte, error) {
+	cmd := exec.Command("gh", args...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return append(out, stderr.Bytes()...), err
+	}
+	return out, nil
+}
+
+// later reports whether GitHub time a is after b. An unreadable time counts
+// as later, so it is reported rather than excused.
+func later(a, b string) bool {
+	ta, errA := time.Parse(time.RFC3339, a)
+	tb, errB := time.Parse(time.RFC3339, b)
+	if errA != nil || errB != nil {
+		return true
+	}
+	return ta.After(tb)
+}

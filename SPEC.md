@@ -1,0 +1,348 @@
+# andon: standing spec
+
+What andon must do today. Tests cite items with `spec: <ID>`;
+`adn spec` lists which are proven.
+
+## Behaviours
+
+### B-CHECK-01 Doc references resolve
+A path a doc names in `code` must exist. Example: after renaming
+web/handler.go to web/handlers.go, every doc that still names the old file in
+code formatting fails. Routes such as `/api/convert`, URLs, fenced code blocks,
+and paths with an `<placeholder>` are not checked.
+
+### B-CHECK-02 Always-loaded context is capped
+The root `AGENTS.md` is at most `agents_cap_bytes`. Each nested `AGENTS.md` is
+at most `nested_agents_cap_bytes`, there are at most `nested_agents_max` of
+them, and each is listed in the root file.
+
+### B-CHECK-03 Notes carry their retrieval keys and a receipt
+A note in the knowledge folder has `title`, `status`, `updated`,
+`applies_to`, `symptoms`, `verified_by`. A current note whose `applies_to`
+matches no file fails, and so does one whose `verified_by` names a test
+function no test file declares.
+
+### B-CHECK-06 A lesson's values are checked, not just present
+`status` is `current` or `retired`; `updated` is a real date, `YYYY-MM-DD`;
+the body has a paragraph starting `**The lesson.**`. Example: `status: maybe`
+fails with "status is maybe; use current or retired".
+
+### B-CHECK-07 Decisions are dated and say what replaced them
+A file in the decisions folder (other than its README) is named
+`YYYY-MM-DD-<slug>.md` and has frontmatter `status: accepted` or
+`status: superseded`. A superseded decision names its replacement in
+`superseded_by`, and that file must exist in the decisions folder.
+
+### B-CHECK-04 The standing spec is traced to tests
+A citation of an ID the spec does not have fails. Which items are unproven
+is computed from the citations, never written in the spec, so proving an item
+needs no spec edit. A citation is a comment line starting `spec:`; the same
+text inside a string is not one. A citation of an
+unknown ID fails. An UNPROVEN marker on a cited item fails.
+
+### B-CHECK-05 Ignored paths are data
+Paths listed in `ignore` (default: testdata folders) are not part of the
+repo's description: templates and fixtures may contain an AGENTS.md or
+spec-like text without being checked. A repo that sets `ignore` replaces the
+default list.
+
+### B-LANE-01 Roles write only their lane
+Each commit names its role. pm writes the spec; architect writes plans and
+decisions; developer writes code but not the spec; tester writes tests and bug
+folders; reviewer writes only lessons. No agent role writes `andon.yaml` or
+the git hooks. A person writes anything.
+
+
+### B-LANE-02 The hook reads the role where git does
+The commit hook takes `Role:` from the message's trailer block, the last
+paragraph, as git and the branch rules do. A `Role:` line above a blank line
+and another trailer is not a trailer, and the commit is refused.
+### B-BRANCH-01 Code changes come with a spec decision
+A branch that changes implementation changes the standing spec or a feature
+spec, or carries `Spec: none — <reason of three or more words>`. Checked for
+the branch as a whole.
+
+### B-BRANCH-02 Code changes declare what they taught
+A branch that changes code or tests carries `Compound: <path>` naming a record
+the branch added or changed, or `Compound: none — <reason>`. Docs-only branches
+are exempt.
+
+### B-GRAPH-01 Work moves only along legal edges, by the edge's role
+A move that is not an edge is refused and the legal moves are listed. A move by
+any role other than the edge's actor is refused.
+
+### B-GRAPH-02 Edges need evidence
+An edge needing a file refuses a move with none. building → verifying and
+reviewing → merge-ready need a gate pass for the repo's current tree; a plain
+file does not count.
+
+### B-GRAPH-04 A small change is planned in one sentence
+planning → building accepts a plan file, or a reason stating what changes and
+what it touches.
+
+### B-GRAPH-05 Building ends on a recorded clean pass
+Each build pass is one gate run on one committed tree, recorded with
+`adn gate --issue N`. building → verifying needs at least one pass, a last
+pass with no failures, and gate evidence for that same tree. One tree is
+recorded once.
+
+### B-GRAPH-06 Branches that change the same files are flagged
+A branch that changes a file another open issue's branch also changes is
+reported. Overlap with a branch waiting at merge-ready blocks the move to
+merge-ready: that one merges first.
+
+### B-GRAPH-07 Concurrent specs may not take the same IDs
+A branch that adds a spec ID another open issue's branch also adds is
+refused at spec-review, at a bug's cited → approved, and at merge-ready;
+`adn branch` reports it.
+
+### B-GRAPH-08 The person can pull any open issue
+The person may move any issue that is not done to `needs-person`, with a
+reason, and from there to any state. No agent role can.
+
+### B-GRAPH-09 A new issue like an open one is flagged
+Filing an issue or a spin-off whose title shares most of its words with an
+open issue in the same repo names that issue. It warns; the filer decides.
+
+### B-RED-01 Tests fail without the code before building ends
+building → verifying and reviewing → merge-ready are refused unless the
+branch's changed test files, laid over the merge-base with main, fail the
+repo's `red` commands (default: the gate) there. A branch with no changed test
+files is refused. The red run's output goes to the evidence store and into the
+issue's history. Only a person, from needs-person, can move past it.
+
+### B-RED-02 A red run with no failing-test line is labelled unconfirmed
+A red run where no output line matches `failure_line` still counts, but its
+record says it is unconfirmed: it may be code that does not build without
+the change, or a test runner whose failures `failure_line` does not match,
+and the message says to set `failure_line`.
+
+### B-SEC-01 Credentials are never committed
+The gate scans every tracked file outside `ignore` for credentials (private
+keys and common API token formats) and fails on any; the commit-msg hook
+refuses a commit that stages one. A finding names the file, line and kind,
+never the value. No repo setting turns it off.
+
+### B-GRAPH-03 Ready work is unblocked work
+`issue ready` lists open issues whose blockers are all done, grouped by who
+acts next.
+
+### B-BUG-01 A bug is reproduced, then tied to a spec item
+A bug moves to `cited` only with a reproduction file. It moves to `approved`
+only with a spec ID that exists in that repo's standing spec, not a sentence
+claiming one. When the spec cannot settle it, the PM sends it to a person.
+
+### B-BRANCH-03 Returned work names what it taught
+An issue that was sent back may not reach merge-ready on a branch whose only
+compound declaration is `none`.
+
+### B-BRANCH-04 History before adoption is not judged
+`adn init` on an existing repo records the adoption commit; the branch
+rules compare against the merge-base with main, or the adoption commit.
+
+### B-BRANCH-05 Merge-ready branches contain main
+The move to merge-ready is refused for a branch that does not contain the tip
+of the main branch.
+
+### B-BRANCH-06 A clean rebase is not a return
+`adn rebase` replays the branch onto main when git needs no decisions. A
+conflict aborts the rebase and leaves the branch exactly as it was; that needs
+a developer.
+
+### B-EV-01 Evidence is stored by content
+Every evidence file is copied to the evidence store under its sha256 and the
+tracker records the hash; a changed file no longer verifies.
+
+### B-GATE-01 The gate runs once per tree
+A tree that passed is not tested again. A failed run records nothing.
+
+### B-GATE-02 A failing gate runs every command
+The gate runs all its commands even after one fails and reports the first
+failure, so a build pass counts every failing case, not just the first
+command's.
+
+### B-GATE-03 The gate includes the repo check
+`adn gate` runs `adn check` before the declared commands; a check
+problem fails the gate and counts as a failure in a build pass.
+
+### B-INIT-01 A scaffolded repo passes its own check
+`adn init` writes the self-description and the result passes
+`adn check` immediately. It never overwrites a file.
+
+### B-INIT-02 A scaffolded repo carries the lesson and decision formats
+The knowledge and decisions folders' READMEs each hold the format, with
+an example that passes `adn check` when copied into a file of its own.
+
+### B-INIT-03 Adopting a repo asks before changing its instruction files
+When `AGENTS.md` already exists and does not mention `adn issue brief`,
+init asks to append the line telling an agent with an issue number to run it.
+When CLAUDE.md or GEMINI.md exists and does not mention `AGENTS.md`, init
+asks to add `@AGENTS.md` to it, since those tools skip `AGENTS.md` when their
+own file exists. `--yes` accepts every default. With no terminal and no
+`--yes`, nothing is changed and the line to add is printed. A second run adds
+nothing.
+
+### B-CTX-01 Context is the root plus what matches
+`adn context <paths>` lists the root `AGENTS.md`, nested `AGENTS.md` files
+above the paths, and notes whose `applies_to` matches them. Nothing else.
+
+### B-GUIDE-01 Andon explains itself
+`adn guide` answers what an agent needs to know before it acts: what to
+do with an issue number, what it may write, how work moves, why a move is
+refused, when to stop, how to commit, and where lessons and decisions go. The
+workflow graph, the role lanes and the caps in it are printed from the data
+andon enforces, so the guide cannot drift from the rules. `adn`
+with no command points to it.
+
+### B-INIT-04 Init records the repo's own main branch
+`adn init` sets `main` in `andon.yaml` to the branch the repo is on
+when it is not `main` (a fresh `git init` may give `master`), so rebase, the
+red check and merge readiness compare against the branch that exists.
+
+### B-BRIEF-01 A brief never promises a branch it does not name
+When an issue has a branch, the brief names it. When it has none, the brief
+says so and tells the agent not to commit to the main branch but to stop and
+ask the person for one.
+
+### B-VERSION-01 The binary says which version it is
+`adn version` prints the version the binary was released as, and the
+commit it was built from. A build from source without them says `dev`.
+
+### B-TRACK-01 Issues can live on GitHub, written only by andon
+With `ANDON_TRACKER=github:OWNER/REPO`, each issue is a GitHub issue
+labelled `adn` and `adn:<state>`. Andon's full record of the
+issue is a comment it posts on every change; the latest one is the issue. A
+done issue is closed. Blockers and the parent use GitHub's own dependencies
+and sub-issues. Evidence files stay in `ANDON_EVIDENCE`, which must be set,
+and the record keeps their hashes. Agents change issues only through
+`adn`.
+
+### B-TRACK-02 A change made around andon on GitHub is found
+`adn audit` reports, for each GitHub issue: a record comment that was
+edited or deleted, a state label added or removed that the record does not
+explain, and an issue open or closed against its state. Every andon write
+makes GitHub show the record again (one state label; closed exactly when
+done). A person's move to `needs-person` records that they looked: changes
+from before it are not reported again, changes after it are.
+
+### B-TRACK-03 Two writers cannot both win
+An update re-reads the record just before posting. If another change landed
+since it was read, the update is refused, so it can be retried on the new
+state instead of overwriting it.
+
+### B-GUIDE-02 The guide draws the workflow
+`adn guide` opens with a diagram of the workflow, as Markdown with the
+drawing in a text block, then the steps in order with what each role does
+and the checks that guard each step. Every state andon knows is in the
+drawing, so a new state cannot be added without drawing it.
+
+### B-CONFIG-01 A repo describes itself in andon.yaml
+Andon reads `andon.yaml`. A key it does not know is an error, so a
+typo fails loudly instead of being ignored. A repo that still has only the
+older andon.json keeps working.
+
+### B-ROLES-01 Role instructions live in the repo, and the repo may add roles
+`adn init` writes each built-in role's instructions into the repo under
+andon/roles/, and lists every role in `andon.yaml` with the files it
+may change and its instructions file. `adn issue brief` prints the
+instructions from the repo's files, so editing a file changes what that
+role is told. A role added to `andon.yaml` with its own instructions file
+is a role like any other. No agent may change `andon.yaml` or
+`andon/`.
+
+### B-ROLES-02 A repo can see how its role files differ from the built-in ones
+`adn roles diff` shows, for each built-in role file, how the repo's copy
+differs from the version built into this binary.
+
+### B-WORKFLOW-01 The workflow is the repo's, in andon.yaml
+`andon.yaml` holds the workflow: where each type of issue starts, each
+state with the role whose turn it is, and each move with the evidence it
+needs and the checks andon runs before allowing it. `adn init`
+writes the built-in workflow there. A workflow that cannot work (a move from
+or to an unknown state, a state with no way out, an unknown role, evidence
+kind or check) is refused when the file is read.
+
+### B-WORKFLOW-02 An issue finishes under the workflow it started with
+When an issue is created, andon saves a copy of the repo's workflow in
+the evidence store and records its fingerprint on the issue. Every move and
+every audit of that issue uses that copy. Changing the workflow changes only
+issues created afterwards. An issue from before this existed uses the
+built-in workflow.
+
+### B-CLI-01 Every command, argument, flag and variable explains itself
+`adn help`, `adn <command> --help` and the guide print every
+command's purpose, arguments, flags, environment variables and examples
+from one table, and the CLI dispatches from that same table, so no command
+exists without its documentation. A flag described in fewer than 15 words,
+a command without an example, an example or synopsis naming a flag the
+command does not have, or an environment variable read but not documented
+fails a test. A wrong flag, a stray argument, a malformed issue number, or a
+flag that takes one value given twice is an error that says what was
+expected, not a silent default.
+
+### B-AUDIT-01 Each issue's history replays through the graph
+`adn audit` replays every issue from its start state: each event leaves
+the state the last one entered, is a legal edge for its actor with the
+evidence that edge needs (or a person's pull, or a recorded safety exit),
+time never runs backwards, and the replay ends in the issue's state. Every
+evidence hash is in the store and its bytes still match. Example: an issue
+file edited by hand from `building` to `merge-ready` is reported as "ends in
+merge-ready but its history ends in building".
+
+### B-AUDIT-02 Every commit since adoption keeps the commit rules
+`adn audit` re-checks each commit since `adopted_at`: it names a known
+role, every file it changes is in that role's lane, and the lines it adds
+hold no secret. A commit made with `--no-verify` is reported like any other.
+
+### B-AUDIT-03 The audit runs without being asked
+`adn verify` (what pre-push runs) includes the audit. Every agent move
+audits that issue first and is refused on a finding; a person's move is not,
+so the person can always pull the issue and fix it.
+
+### B-GUARD-01 Agent harnesses can stop an edit before it happens
+`adn guard` refuses, with exit status 2, a tool call that would change
+the person's own files, write outside the agent's lane when its role is
+known, or commit or push without the repo's git hooks. It reads paths as
+arguments or a harness's tool call as JSON on stdin, and allows everything
+outside an andon repo.
+
+### B-VERSION-01 The binary says which version it is
+`adn version`, `--version` and `-v` print the release version and
+commit, or, for a build from source, the module version or the commit it
+was built from. The guide names the version that printed it.
+
+## Invariants
+
+### I-SPEC-01 Unproven behaviour only shrinks
+A branch may not leave an item unproven that was proven at its base, and an
+item it adds must be cited by a test at its tip.
+
+### I-CONC-01 Concurrent writers do not lose work
+Many agents may create and move issues at once: every create gets its own ID,
+no update is lost, and two identical moves serialize (the second is refused).
+
+### I-LOOP-01 No endless loops
+Every repetition ends on evidence or at a safety exit to a person: a rework
+edge used more than twice, a build pass beyond five, or a pass with failures
+that has no fewer than the pass before it. The pass count starts again each
+time the issue enters building, including when the person sends it back.
+Only a person moves an issue out of `needs-person`, and gives a reason.
+
+### I-PERSON-01 Person moves need a person
+A person move needs an interactive terminal and the typed issue number, or an
+explicit ANDON_ACT_FOR_PERSON reason, which is recorded on the event.
+
+### I-PERSON-02 Person commits to andon's settings need a person
+A commit marked `Role: person` that changes andon.yaml, andon.json,
+andon/** or .githooks/** needs the person to type yes at a terminal; no
+variable gets an agent past it. The hook marks the commit
+`Person-Confirmed:`, and the audit reports any later person commit to those
+files without the mark (one that skipped the hook).
+
+### I-GATE-01 Gate evidence proves exactly one tree
+The gate refuses an uncommitted working tree. Evidence for an older tree, or a
+hand-written claim with no recorded pass, does not verify.
+
+## Judged by a person
+
+### J-MSG-01 Error messages tell the reader what to do next

@@ -1,0 +1,490 @@
+# Andon: how work gets done here
+
+`adn guide` prints this page. It is written for two readers: the person
+who runs the project, and the AI coding agents (tools such as Claude Code,
+Codex or Antigravity) that do the work. The tables of rules are filled in
+from the `adn` program itself, so they always match the version you are
+running. This copy was printed by adn {{version}}.
+
+## What andon is
+
+Andon is a set of rules for building software with AI agents, plus a
+command-line program, `adn`, that enforces them. Work is split into small
+pieces, and each piece goes through fixed steps: written up, specified,
+planned, built, tested, reviewed, merged. An agent does each step while
+playing one job, such as tester or reviewer. An agent cannot skip a step, do
+another job's step, or finish a step without handing over evidence (proof,
+such as test output). The program checks the evidence. A person makes the
+decisions that matter: approving what gets built, and merging it.
+
+The name comes from the andon cord on a factory line: anyone who sees a
+problem pulls it, the line stops, and a person comes to decide. Here an
+agent that cannot go on stops the work the same way and hands it to the
+person.
+
+Below, `adn <command>` means running one of the program's commands; the
+full list is at the end of this page.
+
+## The words this guide uses
+
+The list is in reading order: each entry uses only words explained above it.
+
+**Repo.** A git repository: the code of one product, with its history.
+
+**Branch** and **main.** `main` is the repo's official version of the code.
+A branch is a separate copy of the history where one piece of work happens,
+so it does not disturb `main` until it is finished. Each branch usually gets
+its own folder on disk (git calls this a worktree), so two pieces of work can
+go on at once without touching each other's files. The point where a branch
+left `main` is its starting point.
+
+**Commit.** One saved change on a branch, with a message describing it.
+
+**Merge.** Bringing a finished branch's commits into `main`.
+
+**Spec.** A description of what the product must do, written so it can be
+tested. The repo's standing spec is the file `SPEC.md`: a list of behaviours,
+each with an ID such as `B-EVAL-03` and an example. A feature can also have
+its own spec file under `specs/`. A test **proves** a spec item when it says
+so on a comment line of its own, such as `// spec: B-EVAL-03` or
+`# spec: B-EVAL-03` (the comment may start with `//`, `#`, `--` or `*`);
+`adn spec` lists which items are proven. In the spec, each item is a
+heading line, such as `### B-EVAL-03 Totals include tax`.
+
+**Person.** The human in charge. Only the person approves specs, merges, and
+settles anything the rules cannot. Andon checks that a person's move
+is really made by a person: it asks at the terminal for a confirmation to be
+typed. It cannot check commits the same way: a commit marked `Role: person`
+is trusted, so the person's settings stay theirs only as long as agents
+never claim that role. (Only when andon itself is being tested with no person present,
+the variable `ANDON_ACT_FOR_PERSON` can hold the reason an agent is acting
+for the person; the step is then recorded as made on the person's behalf.
+Agents never set it in real work.)
+
+**Agent.** An AI coding tool working in a repo. Andon works the same
+with any of them.
+
+**Role.** The job an agent is doing right now. Andon comes with five:
+**pm** (product manager: decides what to build and writes the spec),
+**architect** (decides how to build it), **developer** (writes the code),
+**tester** (proves it works, or proves a bug exists), and **reviewer**
+(checks the finished change). A repo can change what any role is told and
+add roles of its own (see "Changing andon for your repo", below). The
+person counts as one more role. One agent may play different roles at
+different times, but plays exactly one role at a time, and every commit says
+which, with a last line such as `Role: developer`. {{here}} roles:
+{{roles}}.
+
+**Lane.** The files a role may change: a tester changes tests, a pm changes
+the spec, and so on (the full list is further down). A commit hook, a small
+program git runs on every commit, refuses a commit that touches files outside
+the committing role's lane, or that adds anything that looks like a password
+or key.
+
+**Issue.** One piece of work, with a number (#12) and a title. If you have
+used GitHub Issues, Jira tickets or Linear issues, it is the same idea. Every
+issue has a type. Andon comes with three:
+
+- **feature**: something new the product should do;
+- **bug**: something the product does wrong;
+- **task**: other work, such as a cleanup. A task is handled exactly like a
+  feature.
+
+The type decides which state a new issue starts in. {{here}} types:
+{{types}}.
+
+There are no epics or other levels. To group work, give an issue a
+**parent**: another issue it belongs to (`--parent 7`). To say one piece must
+wait for another, mark it **blocked by** that issue (`--blocked-by 4`); it
+stays off the list of ready work until the issue blocking it is done. A
+parent only groups issues; it blocks nothing.
+
+**State.** Where an issue is in its life. An issue is in exactly one state at
+a time. Two states are always there: `needs-person` and `done`. {{here}}
+states:
+
+{{states}}
+
+**Move.** Changing an issue from one state to another, with
+`adn issue move`. Only certain moves exist (the diagram below shows all
+of them), and each one may be made only by a named role.
+
+**Evidence.** What a move must hand over: usually a file, such as test
+output or a spec; sometimes a short written reason. Andon saves each
+evidence file along with a fingerprint of its contents (a hash), so if the
+file is later changed or lost, andon notices.
+
+**Rework.** A move backwards: to building with the failing output, when the
+code is wrong; or to specifying with a reason, when the spec is wrong.
+
+**Settings.** Three things in each repo belong to the person alone:
+`andon.yaml`, andon's settings file for that repo (its checks, its
+roles and its workflow); the `andon/` folder, which holds each role's
+instructions; and `.githooks`, the folder holding the commit hook. No agent
+changes any of them.
+
+**Gate.** The repo's checks that must all pass, such as formatting, lint and
+tests. They are listed in `andon.yaml`, and `adn gate` runs them. A **gate pass** is a recorded run of the gate on one exact committed
+version of the code.
+
+**Build state.** The state where the code is written and gate passes are
+recorded: {{build}}, whose turn belongs to the {{builder}}. A gate pass is
+also called a build pass.
+
+**Failure line.** How andon counts failing tests in the gate's output:
+`failure_line` in `andon.yaml`, a pattern matching the line one failing
+test prints. The default fits Go; set it for any other test runner, or gate
+passes and the red check cannot tell a failing test from any other error.
+
+**Cap.** A limit that stops endless loops: how often an issue may be sent
+back, and how many gate passes the build state may take. An issue that hits
+a cap goes to needs-person; that is called a **safety exit**.
+
+**Red check.** Evidence that the new tests test the change. Andon takes
+the branch's tests, puts them on the code as it was at the branch's starting
+point, and runs them. They must fail there: a test that passes without the change proves
+nothing about it.
+
+**Tracker.** Where issues are kept. The variable `ANDON_TRACKER` names it:
+a folder path keeps them as files on this machine, and `github:OWNER/REPO`
+keeps them as that GitHub repo's Issues. Agents only ever change issues with
+`adn issue ...` commands, never by editing the tracker directly.
+
+**Audit.** `adn audit` rechecks everything already recorded: that every
+commit kept to its role's lane and added no passwords or keys, and that every
+issue's history is made of allowed moves with its evidence intact.
+
+**Brief.** The instructions for whoever acts next on an issue:
+`adn issue brief <N>`. It names the role, the folder and branch to work
+in, the issue's history, and what that role must do.
+
+**Lesson**, **decision** and **runbook.** What the project has learned, kept
+in the repo as files. A lesson (in `docs/knowledge/`) records a mistake and
+how to avoid repeating it. A decision (in `docs/adr/`) records a choice and
+why it was made. A runbook (in `docs/ops/`) is the steps for an operational
+job, such as a release. They are how what one piece of work learned reaches
+the next.
+
+**Compound line.** A line in a commit message, `Compound: <file>`, naming
+the lesson, decision or runbook a branch added, or `Compound: none — <reason>`
+when it added none. Like `Role:`, it must be in the message's last
+paragraph, the block git reads as **trailers**: put `Compound:`, `Role:`
+and any other such lines together at the end, with no blank line between
+them. Every branch that changes code needs one before review
+can finish.
+
+## The flow at a glance
+
+{{flow}}
+
+## Every move and its guards
+
+A guard is a check andon makes before it allows a move. If a guard
+fails, the move is refused and the issue stays where it is. Each move is made
+by the role whose turn it is in the state it leaves.
+
+{{moves}}
+
+These run at every step, whoever is acting:
+
+- **The commit hook**: every commit says which role made it, stays in that
+  role's lane, and adds nothing that looks like a password or key.
+- **The audit**: before any agent moves an issue, andon rechecks that
+  issue's history. If it does not hold up, only the person can move it.
+- **The caps**: each way of sending work back may be used {{returns}} times
+  per issue, and the build state ({{build}}) may take {{passes}} gate passes. Past a cap the
+  issue goes to `needs-person`, so no loop runs forever.
+
+## If you are an agent
+
+### You were given an issue number
+
+Run `adn issue brief <N>` before anything else, and follow it. It tells
+you your role, which folder and branch to work in, what has happened to the
+issue so far, and what your role must do. Work only there.
+
+### You were not given an issue
+
+`adn issue ready` lists the open issues that are not blocked, grouped by
+the role that acts next. Do not pick up work you were not given. To record
+new work, create an issue:
+`adn issue new --as <role> --type feature|bug|task <title>`. If an open
+issue already looks the same, andon says so; add to that one instead.
+
+### What you may change
+
+Each role has a lane. If the commit hook refuses your commit, the file
+belongs to another role: hand the work over, and never change the hook. No
+agent changes the repo's own rules (`andon.yaml`, the `andon/` folder
+and the hooks folder); those belong to the person.
+
+In the list below, `**` means any file in any folder, `*` means any name
+within one folder (so specs/*/plan.md means a plan.md in any folder directly
+under `specs/`), and "never" lists exceptions to what comes before it.
+
+{{lanes}}
+
+### Every allowed move
+
+The table under "Every move and its guards", above, lists them all. The
+person can also pull any open issue aside to `needs-person`, giving a
+reason: `adn issue move N needs-person --as person --reason "..."`. Only
+the person moves an issue out of `needs-person`.
+
+### When to stop
+
+- Each way of sending work back may be used {{returns}} times per issue. The
+  next attempt sends the issue to `needs-person`.
+- The build state ({{build}}) allows {{passes}} gate passes, recorded with
+  `adn gate --issue <N> --as {{builder}} --out <file>`. A pass with
+  failures must have fewer than the pass before it; a pass with none is
+  always accepted. A pass with no fewer failures, or one past the cap, is a
+  **safety exit**: andon sends the issue to `needs-person` instead of
+  letting the work go round again. The count starts again each time the
+  issue enters {{build}}, including when the person sends it back.
+- Stop and report to the person when a move is refused and you cannot supply
+  what it asks for, when the spec does not say what should happen, or when
+  you would need to change files outside your lane.
+- Never make the person's moves: approving a spec, merging, or anything in
+  `needs-person`.
+
+### A move was refused
+
+The message says what is missing. Supply it, or stop and report. Never work
+around a refusal. These are the checks that refuse moves most often:
+
+- **Leaving building, and again at merge-ready: the red check.** The branch's
+  tests must fail on the code at the branch's starting point.
+- **Every agent move: the audit of that issue.** A history that breaks the
+  rules, or evidence that has gone missing, stops all agent moves until the
+  person pulls the issue aside.
+- **Entering spec review:** a spec ID must not already be in use on another
+  open branch.
+- **Entering merge-ready:** every commit kept to its lane, spec items proven
+  before are still proven, the compound line is there, the branch includes the
+  latest `main`, and no other open issue's branch changes the same files. If
+  the branch is only out of date with `main`, run `adn rebase`; if git
+  needs a decision to combine them, the work goes back to building.
+
+### How to commit
+
+End every commit message with a `Role: <role>` line. The hook refuses files
+outside your lane, and anything that looks like a password or key: keep
+secrets in a password manager or secrets store, and commit only a
+reference to them.
+
+A branch that changes code must also carry a compound line, naming the
+lesson, decision or runbook it added: `Compound: <path>`, or
+`Compound: none — <reason>`. An issue that was sent back at least once may
+not say none.
+
+### What counts as proof
+
+- **The gate**: the checks in `andon.yaml`, run by `adn gate` once per
+  committed version of the code. It runs `adn check` (the repo still
+  matches its own description) and the password-and-key scan first.
+- **Proven spec items**: a test names the spec item it proves with a comment
+  line `spec: <ID>`. `adn spec` shows which items are proven.
+- **Evidence files**: saved by andon with their fingerprint, which the
+  issue's history keeps.
+
+## Keeping agents out of the person's files
+
+The person's own files are andon.yaml, everything under andon/ (role
+instructions) and everything under .githooks/. No agent role may write them, and two things stop one
+from trying:
+
+- **At commit time, for every harness.** A commit that changes them must say
+  `Role: person`, and the commit hook then asks for `yes` at a terminal.
+  An agent's shell has no terminal, so the commit is refused; the person
+  makes it in their own terminal. The confirmed commit gets a
+  `Person-Confirmed:` line, and `adn audit` reports any later person
+  commit to these files without one, since it must have skipped the hook.
+- **Before the edit, where the harness allows it.** Most agent harnesses can
+  run a command before each tool call and block the call when the command
+  exits with status 2. Point that hook at `adn guard --json`: it reads
+  the tool call as JSON on stdin and refuses edits to the person's files,
+  commits that skip the git hooks (`--no-verify`), and, when the session's
+  role is set in `ANDON_ROLE`, writes outside that role's lane. Its
+  message, on stderr, tells the agent what to do instead.
+
+For Claude Code, the hook goes in the repo's .claude/settings.json file:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [{"type": "command", "command": "adn guard --json"}]
+      }
+    ]
+  }
+}
+```
+
+Other harnesses name the same idea differently (a "before tool" hook); give
+it the same command. Neither layer is a lock: an agent that deliberately
+skips the hook and forges the confirmation line can get past both. They make
+an honest mistake impossible and a deliberate one visible to the audit.
+
+## How the person merges
+
+When an issue reaches `merge-ready`, the person merges its branch into the
+main branch with git, in whatever style the repo uses. A merge commit is a
+commit like any other, so its message needs a `Role: person` line, for
+example:
+
+```text
+git merge --no-ff issue-12 -m "Merge issue 12" -m "Role: person"
+```
+
+Then the person records it: `adn issue move 12 done --as person`. 
+Andon does not check that the branch was merged before this move; the
+person's confirmation at the terminal is the record that it was.
+
+## Changing andon for your repo
+
+Everything a repo can change is in its `andon.yaml` and its `andon/`
+folder. Both belong to the person: agents read them and never change them.
+`adn init` writes them with the built-in roles and workflow, so a new
+repo starts with the defaults spelled out, ready to edit. A `andon.yaml`
+that leaves out `roles` or `workflow` gets the built-in ones, and the role
+instructions built into andon.
+
+A repo set up before `andon.yaml` existed has an andon.json instead,
+which still works. To move it over, run `adn init` again with the same
+`--name`, `--gate`, `--impl` and `--tests`: it writes `andon.yaml` and the
+role files and leaves every existing file alone. Until andon.json is gone andon
+refuses to run, so no setting in it is silently ignored: copy any you still
+need into `andon.yaml`, then delete andon.json.
+
+### Change what a role is told
+
+Each role's instructions are a Markdown file, named in `andon.yaml` under
+`roles`, for example:
+
+```yaml
+roles:
+  tester:
+    instructions: andon/roles/tester.md
+    write: ["**/*_test.go", ".specify/bugs/**", "docs/knowledge/**", "docs/ops/**"]
+```
+
+Edit that file. `adn issue brief` prints it, after the instructions
+every role shares (`shared_instructions`, andon/roles/common.md after `init`), to
+whichever agent plays the role next. To see how your copies differ from the
+ones built into this version of andon, run `adn roles diff`.
+
+`write` lists the files the role may change, as patterns, and `never_write`
+lists exceptions. The commit hook enforces them.
+
+### Add a role
+
+1. Write its instructions, for example andon/roles/designer.md.
+2. Add it under `roles` in `andon.yaml`, with its instructions file and the
+   files it may change.
+3. Give it a turn: make it the role of a state in the workflow (next).
+
+A role is known as soon as it is in `andon.yaml`: commits may name it
+(`Role: designer`) and the brief prints its instructions.
+
+### Change the workflow
+
+The `workflow` section of `andon.yaml` has five parts:
+
+- `start`: where a new issue of each type begins, e.g. `bug: reported`. Its
+  names are the issue types the repo uses.
+- `states`: each state, with the role whose turn it is (`role`) and one line
+  saying what it means (`means`). `needs-person` and `done` are built in and
+  not listed.
+- `moves`: each allowed move, `from` one state `to` another, with the
+  `evidence` it needs (any one of: `file`, `gate`, `reason`, `spec`), the
+  `checks` andon runs first, and `rework: true` for a move backwards.
+  The role whose turn it is in `from` makes the move.
+- `build_state`: the state where gate passes are recorded and counted.
+- `max_returns` and `max_passes`: the caps.
+
+The checks a move can list:
+
+{{checks}}
+
+For example, to add a designer's step between verifying and reviewing,
+change the move `verifying → reviewing` to go to `design-review`, then add:
+
+```yaml
+workflow:
+  states:
+    design-review:
+      role: designer
+      means: the designer checks what users see
+  moves:
+    - from: design-review
+      to: reviewing
+      evidence: [file]
+    - from: design-review
+      to: building
+      evidence: [file]
+      rework: true
+```
+
+The second move is the designer's way to send work back when what users
+see is wrong; without one, the designer can only pass work on or ask the
+person. Then update the instructions of the roles on either side: the
+tester's file still says to move to `reviewing`, and must now say
+`design-review`. Andon enforces the workflow, but each role's file is
+what tells an agent which move to make.
+
+Andon refuses to start if the workflow cannot work: a move from or to
+a state that does not exist, a state with no move out of it, a role that is
+not under `roles`, or an unknown evidence kind or check. It names every
+problem it finds.
+
+**A change applies only to new issues.** When an issue is created, 
+andon saves a copy of the workflow as it was and records that copy's
+fingerprint on the issue. Every later move, and every audit, uses that copy.
+An issue already under way finishes the way it started.
+
+## Lessons and decisions
+
+Before you write a spec, a plan or a fix, search the lessons and decisions,
+and say which ones apply.
+
+- **Lessons** live in `docs/knowledge/`, one finding per file. Each file
+  starts with these fields: `title`; `status` (current or retired); `updated`
+  (a date, YYYY-MM-DD); `applies_to` (patterns matching the files it is
+  about); `symptoms` (what you would see just before repeating the mistake);
+  and `verified_by` (the test that fails if the lesson stops being true). The
+  body has a paragraph starting **The lesson.** that says what to do
+  differently.
+- **Decisions** live in `docs/adr/`, in files named by date and a short name (2026-12-13-some-choice.md),
+  with `status` accepted or superseded. Never edit an accepted decision to
+  change it. Write a new one, and set `superseded_by` on the old one to point
+  at it.
+- `adn context <paths>` lists the lessons about the files you are about
+  to change. Each folder's README has the full format and an example.
+
+## What runs whether or not anyone asks
+
+- **The commit hook**, on every commit: role lanes, and the password-and-key
+  scan.
+- **The gate**, whenever `adn gate` runs (and it must run before building
+  and review can finish): the repo check, the password-and-key scan, then the
+  repo's own checks.
+- **The red check**, when an issue leaves building and when it enters
+  merge-ready.
+- **`adn audit`**, before every agent move (for that issue), and as part
+  of `adn verify`, which git runs before every push.
+
+## Every command
+
+Each command below is printed from the same table andon runs its
+commands from, so this list cannot fall behind the program. The same text,
+one command at a time, is what `adn <command> --help` prints. Words in
+capitals, such as `N` or `FILE`, stand for a value you supply; square
+brackets mark what may be left out; `|` separates choices of which you give
+one.
+
+```text
+{{usage}}
+```

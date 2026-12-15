@@ -1,0 +1,380 @@
+package tracker
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeGH answers the gh commands the GitHub backend runs, from memory, the
+// way GitHub would. It is a stand-in for the network, not for the backend's
+// logic: the same commands run against a real repo in the lab trial.
+type fakeGH struct {
+	t      *testing.T
+	labels map[string]bool
+	issues map[int]*fakeIssue
+	next   int
+	clock  time.Time
+	// lag is how many of the newest issues GitHub's listings do not show
+	// yet. Fetching an issue by number sees it at once, as GitHub does.
+	lag int
+}
+
+type fakeIssue struct {
+	title     string
+	labels    []string
+	closed    bool
+	comments  []fakeComment
+	timeline  []map[string]string
+	blockedBy []string
+	parent    string
+}
+
+type fakeComment struct {
+	ID        int    `json:"id"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+func newFake(t *testing.T) *fakeGH {
+	return &fakeGH{t: t, labels: map[string]bool{}, issues: map[int]*fakeIssue{}, next: 1, clock: time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)}
+}
+
+func (f *fakeGH) now() string {
+	f.clock = f.clock.Add(time.Second)
+	return f.clock.Format(time.RFC3339)
+}
+
+// flag returns the values given for a flag, in order.
+func flag(args []string, name string) []string {
+	var out []string
+	for i := 0; i < len(args)-1; i++ {
+		if args[i] == name {
+			out = append(out, args[i+1])
+		}
+	}
+	return out
+}
+
+func (f *fakeGH) label(is *fakeIssue, name string, add bool) {
+	if add && !slices.Contains(is.labels, name) {
+		if !f.labels[name] {
+			f.t.Fatalf("label %q used before it was created", name)
+		}
+		is.labels = append(is.labels, name)
+		is.timeline = append(is.timeline, map[string]string{"event": "labeled", "label": name, "created_at": f.now()})
+	}
+	if !add && slices.Contains(is.labels, name) {
+		is.labels = slices.DeleteFunc(is.labels, func(l string) bool { return l == name })
+		is.timeline = append(is.timeline, map[string]string{"event": "unlabeled", "label": name, "created_at": f.now()})
+	}
+}
+
+func (f *fakeGH) issue(n string) *fakeIssue {
+	id, err := strconv.Atoi(n)
+	if err != nil || f.issues[id] == nil {
+		f.t.Fatalf("no issue %q", n)
+	}
+	return f.issues[id]
+}
+
+func lines(vs ...any) []byte {
+	var b strings.Builder
+	for _, v := range vs {
+		raw, _ := json.Marshal(v)
+		b.Write(raw)
+		b.WriteString("\n")
+	}
+	return []byte(b.String())
+}
+
+func (f *fakeGH) Run(stdin []byte, args ...string) ([]byte, error) {
+	if slices.Contains(args, "--repo") && flag(args, "--repo")[0] != "lab/issues" {
+		f.t.Fatalf("wrong repo in %v", args)
+	}
+	switch {
+	case args[0] == "label" && args[1] == "create":
+		f.labels[args[2]] = true
+		return nil, nil
+	case args[0] == "issue" && args[1] == "create":
+		n := f.next
+		f.next++
+		is := &fakeIssue{title: flag(args, "--title")[0]}
+		f.issues[n] = is
+		for _, l := range flag(args, "--label") {
+			f.label(is, l, true)
+		}
+		return fmt.Appendf(nil, "https://github.com/lab/issues/issues/%d\n", n), nil
+	case args[0] == "issue" && args[1] == "comment":
+		is := f.issue(args[2])
+		at := f.now()
+		is.comments = append(is.comments, fakeComment{ID: 1000 + len(is.comments), Body: string(stdin), CreatedAt: at, UpdatedAt: at})
+		return nil, nil
+	case args[0] == "issue" && args[1] == "edit":
+		is := f.issue(args[2])
+		for _, l := range flag(args, "--remove-label") {
+			f.label(is, l, false)
+		}
+		for _, l := range flag(args, "--add-label") {
+			f.label(is, l, true)
+		}
+		is.blockedBy = append(is.blockedBy, flag(args, "--add-blocked-by")...)
+		if p := flag(args, "--parent"); len(p) > 0 {
+			is.parent = p[0]
+		}
+		return nil, nil
+	case args[0] == "issue" && (args[1] == "close" || args[1] == "reopen"):
+		is := f.issue(args[2])
+		is.closed = args[1] == "close"
+		is.timeline = append(is.timeline, map[string]string{"event": args[1] + "d", "created_at": f.now()})
+		return nil, nil
+	case args[0] == "issue" && args[1] == "list":
+		var out []any
+		for n := 1; n < f.next-f.lag; n++ {
+			if slices.Contains(f.issues[n].labels, "andon") {
+				out = append(out, n)
+			}
+		}
+		return lines(out...), nil
+	case args[0] == "api":
+		parts := strings.Split(args[1], "/") // repos/lab/issues/issues/N[/what]
+		if n, err := strconv.Atoi(parts[4]); err == nil && f.issues[n] == nil {
+			return []byte("gh: Not Found (HTTP 404)"), fmt.Errorf("exit status 1")
+		}
+		is := f.issue(parts[4])
+		if len(parts) == 5 {
+			state := "open"
+			if is.closed {
+				state = "closed"
+			}
+			return lines(map[string]any{"state": state, "labels": is.labels}), nil
+		}
+		switch parts[5] {
+		case "comments":
+			var out []any
+			for _, c := range is.comments {
+				out = append(out, c)
+			}
+			return lines(out...), nil
+		case "timeline":
+			var out []any
+			for _, e := range is.timeline {
+				out = append(out, e)
+			}
+			return lines(out...), nil
+		}
+	}
+	f.t.Fatalf("fake gh does not know %v", args)
+	return nil, nil
+}
+
+func ghStore(t *testing.T) (GitHub, *fakeGH) {
+	f := newFake(t)
+	return GitHub{Repo: "lab/issues", Run: f.Run}, f
+}
+
+// spec: B-TRACK-01
+func TestGitHubKeepsTheSameRecordAsTheLocalTracker(t *testing.T) {
+	gh, f := ghStore(t)
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	is, err := gh.Create(func(id int) Issue {
+		return Issue{Title: "Divide by zero is a line error", Type: "feature", Repo: "calc", State: "proposed", BlockedBy: []int{7}, Parent: 3}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is.ID != 1 || is.Version != 1 {
+		t.Fatalf("created %+v", is)
+	}
+	fi := f.issues[1]
+	if !slices.Contains(fi.labels, "andon") || !slices.Contains(fi.labels, "andon:proposed") {
+		t.Errorf("labels = %v", fi.labels)
+	}
+	if !slices.Equal(fi.blockedBy, []string{"7"}) || fi.parent != "3" {
+		t.Errorf("blocked by %v, parent %q: GitHub's own dependencies should be set", fi.blockedBy, fi.parent)
+	}
+
+	moved, err := gh.Update(1, func(cur Issue) (Issue, error) {
+		next, _, err := Move(cur, Default(), "specifying", "pm", Proof{}, now)
+		return next, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := gh.Get(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != "specifying" || got.Version != 2 || len(got.History) != 1 || got.Title != is.Title || moved.Version != 2 {
+		t.Fatalf("read back %+v", got)
+	}
+	if slices.Contains(fi.labels, "andon:proposed") || !slices.Contains(fi.labels, "andon:specifying") {
+		t.Errorf("state label not moved: %v", fi.labels)
+	}
+	all, err := gh.All()
+	if err != nil || len(all) != 1 || all[0].State != "specifying" {
+		t.Fatalf("All = %+v, %v", all, err)
+	}
+	if findings := gh.Verify(got); len(findings) != 0 {
+		t.Fatalf("an issue changed only by andon reported %v", findings)
+	}
+}
+
+// spec: B-TRACK-01
+func TestADoneIssueIsClosed(t *testing.T) {
+	gh, f := ghStore(t)
+	if _, err := gh.Create(func(int) Issue { return Issue{Title: "t", Type: "feature", State: "merge-ready"} }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gh.Update(1, func(cur Issue) (Issue, error) {
+		cur.State = "done"
+		return cur, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.issues[1].closed {
+		t.Fatal("a done issue is still open")
+	}
+}
+
+// spec: B-TRACK-02
+func TestChangesMadeAroundAndonAreFound(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(f *fakeGH)
+		want string
+	}{
+		{"a state label changed with gh", func(f *fakeGH) {
+			f.labels["andon:merge-ready"] = true
+			f.label(f.issues[1], "andon:specifying", false)
+			f.label(f.issues[1], "andon:merge-ready", true)
+		}, "label andon:merge-ready was added"},
+		{"a record comment edited", func(f *fakeGH) {
+			f.issues[1].comments[1].UpdatedAt = f.now()
+		}, "was edited"},
+		{"a record comment deleted", func(f *fakeGH) {
+			f.issues[1].comments = f.issues[1].comments[:1]
+		}, "is not andon's latest"},
+		{"closed by hand", func(f *fakeGH) {
+			f.issues[1].closed = true
+		}, "is closed but its state is specifying"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh, f := ghStore(t)
+			if _, err := gh.Create(func(int) Issue { return Issue{Title: "t", Type: "feature", State: "proposed"} }); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := gh.Update(1, func(cur Issue) (Issue, error) {
+				next, _, err := Move(cur, Default(), "specifying", "pm", Proof{}, time.Now())
+				return next, err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			recorded, _ := gh.Get(1)
+			tc.edit(f)
+			got := strings.Join(gh.Verify(recorded), "\n")
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("want a finding containing %q, got:\n%s", tc.want, got)
+			}
+		})
+	}
+}
+
+// spec: B-TRACK-03
+func TestAnUpdateOnAStaleReadIsRefused(t *testing.T) {
+	gh, f := ghStore(t)
+	if _, err := gh.Create(func(int) Issue { return Issue{Title: "t", Type: "feature", State: "proposed"} }); err != nil {
+		t.Fatal(err)
+	}
+	_, err := gh.Update(1, func(cur Issue) (Issue, error) {
+		// Another writer's change lands while this one decides.
+		if _, err := (GitHub{Repo: "lab/issues", Run: f.Run}).Update(1, func(c Issue) (Issue, error) {
+			c.Title = "renamed by the other writer"
+			return c, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		next, _, err := Move(cur, Default(), "specifying", "pm", Proof{}, time.Now())
+		return next, err
+	})
+	if err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Fatalf("want a stale-read refusal, got %v", err)
+	}
+	got, _ := gh.Get(1)
+	if got.Title != "renamed by the other writer" || got.State != "proposed" {
+		t.Fatalf("the other writer's change was overwritten: %+v", got)
+	}
+}
+
+// GitHub's issue listings lag a new issue by seconds (seen in the live trial);
+// a lookup by number does not.
+// spec: B-TRACK-01
+func TestAnIssueJustCreatedIsListed(t *testing.T) {
+	gh, f := ghStore(t)
+	for _, title := range []string{"first", "second", "third"} {
+		if _, err := gh.Create(func(int) Issue { return Issue{Title: title, Type: "task", State: "proposed"} }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.lag = 2
+	all, err := gh.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 3 || all[2].Title != "third" {
+		t.Fatalf("listed %d issues: %+v", len(all), all)
+	}
+}
+
+// spec: B-TRACK-02
+func TestAnAndonWriteMakesGitHubMatchTheRecord(t *testing.T) {
+	gh, f := ghStore(t)
+	if _, err := gh.Create(func(int) Issue { return Issue{Title: "t", Type: "feature", State: "proposed"} }); err != nil {
+		t.Fatal(err)
+	}
+	f.labels["andon:merge-ready"] = true
+	f.label(f.issues[1], "andon:merge-ready", true)
+	f.issues[1].closed = true
+	if _, err := gh.Update(1, func(cur Issue) (Issue, error) {
+		next, _, err := Move(cur, Default(), "needs-person", "person", Proof{Kind: ReasonEv, Ref: "changed by hand on GitHub"}, time.Now())
+		return next, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fi := f.issues[1]
+	if fi.closed || !slices.Equal(fi.labels, []string{"andon", "andon:needs-person"}) {
+		t.Fatalf("closed=%v labels=%v", fi.closed, fi.labels)
+	}
+}
+
+// A person pulling an issue aside is the record that they looked at what was
+// done to it; what came before is acknowledged, what comes after is not.
+// spec: B-TRACK-02
+func TestAPersonPullingAnIssueAsideAcknowledgesWhatCameBefore(t *testing.T) {
+	gh, f := ghStore(t)
+	if _, err := gh.Create(func(int) Issue { return Issue{Title: "t", Type: "feature", State: "proposed"} }); err != nil {
+		t.Fatal(err)
+	}
+	f.labels["andon:merge-ready"] = true
+	f.label(f.issues[1], "andon:merge-ready", true)
+	f.issues[1].comments[0].UpdatedAt = f.now()
+	is, err := gh.Update(1, func(cur Issue) (Issue, error) {
+		next, _, err := Move(cur, Default(), "needs-person", "person", Proof{Kind: ReasonEv, Ref: "changed by hand on GitHub"}, time.Now())
+		return next, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := gh.Verify(is); len(got) != 0 {
+		t.Fatalf("acknowledged changes still reported: %v", got)
+	}
+	f.label(f.issues[1], "andon:merge-ready", true)
+	if got := strings.Join(gh.Verify(is), "\n"); !strings.Contains(got, "andon:merge-ready was added") {
+		t.Fatalf("a change after the person's move was not reported: %q", got)
+	}
+}

@@ -1,0 +1,30 @@
+---
+title: A doc-reference check needs explicit ways to say "this is an example, not a claim"
+status: current
+updated: 2026-12-13
+applies_to:
+  - internal/check/rules.go
+  - docs/**/*.md
+symptoms:
+  - adn check reports a path that was only ever an example
+  - a test fixture's text is reported as a spec citation
+  - a template AGENTS.md is reported as an unlisted nested file
+verified_by: 'internal/check/check_test.go TestPlaceholdersInAngleBracketsAreNotReferences, TestSpecLikeTextInsideTestDataIsNotACitation, TestIgnoredPathsAreNotPartOfTheRepoDescription'
+---
+
+# A doc-reference check needs explicit ways to say "this is an example"
+
+**The lesson.** Three conventions keep the check honest without weakening it:
+a path in `code` is a claim it exists; a pattern is written with an
+`<placeholder>`; a citation is a comment line, not any text; templates and
+fixtures are listed in `ignore`.
+
+**Why it bites.** The first run of `adn check` on andon's own repo
+reported 13 problems, none of them real drift: example paths in the spec and
+process docs, spec-like strings inside a test fixture, and the scaffold's
+template `AGENTS.md`. A check with that much noise gets switched off, which is
+the likely fate of any reference lint that cannot tell an example from a claim.
+
+**What to do.** Write example paths with `<placeholder>` or without code
+formatting. Add template and fixture folders to `ignore` in `andon.yaml`.
+Never loosen the reference rule itself to quiet an example.

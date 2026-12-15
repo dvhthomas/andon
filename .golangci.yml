@@ -1,0 +1,20 @@
+# Lint config for andon's own gate. Run: golangci-lint run ./...
+version: "2"
+linters:
+  default: standard        # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - errorlint            # errors compared or wrapped correctly
+    - misspell           # with adn, the command name, as a known word
+    - unconvert
+    - bodyclose
+    - nilerr
+  settings:
+    misspell:
+      ignore-rules: [adn]
+formatters:
+  enable:
+    - gofmt
+issues:
+  # Report every finding, not the first few of each kind.
+  max-issues-per-linter: 0
+  max-same-issues: 0

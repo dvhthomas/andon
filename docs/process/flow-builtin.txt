@@ -1,0 +1,36 @@
+  FEATURE or TASK                           BUG
+  proposed                                  reported
+     |  pm                                     |  tester
+     v                                         v
+  specifying <------------+                 reproducing
+     |  pm: spec file     |                    |  tester: output of a failing test
+     |  [spec IDs unique] |                    v
+     v                    | person: rework  cited ---- pm: reason ----> needs-person
+  spec-review ------------+                    |       (the spec cannot say)
+     |  person approves                        |  pm: the spec ID it breaks
+     v                                         |
+  approved <-----------------------------------+
+     |  architect
+     v
+  planning
+     |  architect: plan file, or a one-line reason
+     v
+  building <--------------------------+
+     |  developer: gate pass          |  tester or reviewer: failing output
+     |  [red check]                   |  (rework, at most {{returns}} per issue;
+     v                                |   or back to specifying with a reason)
+  verifying --------------------------+
+     |  tester: verification output   |
+     v                                |
+  reviewing --------------------------+
+     |  reviewer: gate pass
+     |  [red check, lanes, spec still proven, compound line,
+     |   branch includes latest main, no other branch changes the same files]
+     v
+  merge-ready
+     |  person merges, then moves it
+     v
+  done
+
+  needs-person: any open issue can land here, sent by a cap or pulled aside
+  by the person. Only the person moves it out.

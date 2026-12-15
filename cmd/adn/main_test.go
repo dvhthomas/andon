@@ -1,0 +1,710 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dvhthomas/andon/internal/branch"
+	"github.com/dvhthomas/andon/internal/config"
+	"github.com/dvhthomas/andon/internal/scaffold"
+	"github.com/dvhthomas/andon/internal/tracker"
+)
+
+// spec: I-PERSON-01
+func TestAPersonMoveWithoutATerminalIsRefused(t *testing.T) {
+	t.Setenv("ANDON_ACT_FOR_PERSON", "")
+	old := ttyPath
+	ttyPath = "/nonexistent/tty"
+	defer func() { ttyPath = old }()
+	if _, err := confirmPerson(1); err == nil || !strings.Contains(err.Error(), "needs a person at a terminal") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// spec: I-PERSON-01
+func TestActingForThePersonIsExplicitAndRecorded(t *testing.T) {
+	t.Setenv("ANDON_ACT_FOR_PERSON", "lab")
+	if _, err := confirmPerson(1); err == nil {
+		t.Fatal("a one-word reason was accepted")
+	}
+	t.Setenv("ANDON_ACT_FOR_PERSON", "a lab run that needs the full flow")
+	why, err := confirmPerson(1)
+	if err != nil || why == "" {
+		t.Fatalf("why=%q err=%v", why, err)
+	}
+}
+
+// spec: I-LOOP-01
+func TestAFailedGateWithNoCaseLinesCountsAsOneFailure(t *testing.T) {
+	re := `(?m)^\s+\S+_test\.go:\d+:|^--- FAIL|^FAIL\s`
+	if n := countFailures(re, "$ gofmt -l .\nmain.go\n"); n != 1 {
+		t.Fatalf("got %d", n)
+	}
+	out := "--- FAIL: TestX (0.00s)\n    x_test.go:3: a\n    x_test.go:4: b\nFAIL\tpkg 0.1s\n"
+	if n := countFailures(re, out); n != 4 {
+		t.Fatalf("got %d, want 4 (one header, two cases, one package)", n)
+	}
+}
+
+// spec: B-GATE-03
+func TestTheGateRunsTheRepoCheckFirst(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"config", "user.email", "lab@example.invalid"}, {"config", "user.name", "lab"}} {
+		if _, err := gitOut(dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chdir(t, dir)
+	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go"}); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, "docs/ops/run.md", "See `missing/file.go`.\n")
+	mustGit(t, ".", "add", "-A")
+	mustGit(t, ".", "commit", "-q", "--no-verify", "-m", "c")
+	err := cmdGate(nil)
+	if err == nil || !strings.Contains(err.Error(), "check") {
+		t.Fatalf("gate passed a tree whose check fails: %v", err)
+	}
+}
+
+// labRepo makes a scaffolded repo with gate `true` and chdirs into it.
+func labRepo(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"config", "user.email", "lab@example.invalid"}, {"config", "user.name", "lab"}} {
+		if _, err := gitOut(dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chdir(t, dir)
+	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go"}); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, map[string]string{"impl.go": "package x\n"})
+}
+
+func commit(t *testing.T, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustGit(t, ".", "add", "-A")
+	if _, err := gitOut(".", "commit", "-q", "--no-verify", "-m", "c"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// spec: B-SEC-01
+func TestTheGateRefusesATreeHoldingACredential(t *testing.T) {
+	labRepo(t)
+	commit(t, map[string]string{"deploy.sh": "export TOKEN=ghp_" + strings.Repeat("x", 36) + "\n"})
+	err := cmdGate(nil)
+	if err == nil {
+		t.Fatal("the gate passed a tree with a GitHub token in it")
+	}
+}
+
+// spec: B-RED-01
+func TestLeavingBuildingNeedsTestsThatFailWithoutTheCode(t *testing.T) {
+	for _, tc := range []struct {
+		name, red string
+		wantOK    bool
+	}{
+		{"tests that fail on the base", `grep -q fixed impl.go`, true},
+		{"tests that pass on the base too", `true`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			labRepo(t)
+			cfg, _ := os.ReadFile(config.FileName)
+			commit(t, map[string]string{config.FileName: string(cfg) + "\nred: [" + strconv.Quote(tc.red) + "]\n"})
+			mustGit(t, ".", "checkout", "-q", "-b", "feat")
+			commit(t, map[string]string{"x_test.go": "package x\n", "impl.go": "package x\n\n// fixed\n"})
+
+			t.Setenv("ANDON_TRACKER", t.TempDir())
+			t.Setenv("ANDON_EVIDENCE", t.TempDir())
+			s, _ := store()
+			is := issueInBuilding(t, s, "feat")
+			var err error
+			ev := filepath.Join(t.TempDir(), "gate.txt")
+			id := strconv.Itoa(is.ID)
+			if err := cmdGate([]string{"--out", ev, "--issue", id, "--as", "developer"}); err != nil {
+				t.Fatal(err)
+			}
+			err = issueMove(s, []string{id, "verifying", "--as", "developer", "--evidence", ev})
+			if tc.wantOK && err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			if !tc.wantOK && (err == nil || !strings.Contains(err.Error(), "red check")) {
+				t.Fatalf("want a red-check refusal, got %v", err)
+			}
+			if got, _ := s.Get(is.ID); tc.wantOK && got.History[len(got.History)-2].Actor != "andon" {
+				t.Errorf("the red proof is not in the history: %+v", got.History)
+			}
+		})
+	}
+}
+
+// commitAs commits files with a message carrying the given Role trailer
+// ("" for none), bypassing the hooks the way `--no-verify` would.
+func commitAs(t *testing.T, role string, files map[string]string) {
+	t.Helper()
+	for name, body := range files {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustGit(t, ".", "add", "-A")
+	msg := "change"
+	if role != "" {
+		msg += "\n\nRole: " + role
+	}
+	if _, err := gitOut(".", "commit", "-q", "--no-verify", "-m", msg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// adoptHere marks the current commit as the adoption point.
+func adoptHere(t *testing.T) {
+	t.Helper()
+	head, _ := gitOut(".", "rev-parse", "HEAD")
+	cfg, _ := os.ReadFile(config.FileName)
+	commitAs(t, "person", map[string]string{config.FileName: string(cfg) + "\nadopted_at: \"" + head + "\"\n"})
+}
+
+// withDesigner edits andon.yaml as written by init: it adds a designer
+// role and a design-review step between verifying and reviewing.
+func withDesigner(t *testing.T, settings string) string {
+	t.Helper()
+	for old, add := range map[string]string{
+		"roles:\n":  "roles:\n  designer:\n    instructions: \"andon/roles/designer.md\"\n    write: [\"docs/design/**\"]\n",
+		"states:\n": "states:\n    design-review:\n      role: designer\n      means: \"the designer checks what users see\"\n",
+		"    - from: verifying\n      to: reviewing\n": "    - from: verifying\n      to: design-review\n",
+		"  moves:\n": "  moves:\n    - from: design-review\n      to: reviewing\n      evidence: [\"file\"]\n",
+	} {
+		if strings.Count(settings, old) != 1 {
+			t.Fatalf("andon.yaml from init no longer has exactly one %q", old)
+		}
+		settings = strings.Replace(settings, old, add, 1)
+	}
+	return settings
+}
+
+// initSettings is the andon.yaml init writes.
+func initSettings(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if _, _, err := scaffold.Init(dir, scaffold.Options{Name: "x", Gate: []string{"true"}, Implementation: []string{"*.go"}, Tests: []string{"*_test.go"}}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, config.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// spec: B-AUDIT-02
+func TestTheAuditRechecksEveryCommitSinceAdoption(t *testing.T) {
+	labRepo(t)
+	adoptHere(t)
+	t.Setenv("ANDON_TRACKER", "")
+	if got := auditFindings(); len(got) != 0 {
+		t.Fatalf("a clean history reported %v", got)
+	}
+	commitAs(t, "developer", map[string]string{"SPEC.md": "# changed by the developer\n"})
+	commitAs(t, "", map[string]string{"impl.go": "package x\n\n// unsigned\n"})
+	commitAs(t, "developer", map[string]string{"deploy.sh": "export TOKEN=ghp_" + strings.Repeat("x", 36) + "\n"})
+	got := strings.Join(auditFindings(), "\n")
+	for _, want := range []string{"developer may not write SPEC.md", "no Role: trailer", "deploy.sh", "GitHub token"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want a finding containing %q, got:\n%s", want, got)
+		}
+	}
+}
+
+// spec: B-AUDIT-01
+func TestTheAuditFindsEvidenceThatIsGone(t *testing.T) {
+	labRepo(t)
+	adoptHere(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_EVIDENCE", t.TempDir())
+	s, _ := store()
+	_, err := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "t", Type: "bug", Repo: "x", State: "cited", History: []tracker.Event{
+			{From: "reported", To: "reproducing", Actor: "tester", At: time.Now()},
+			{From: "reproducing", To: "cited", Actor: "tester", Evidence: "repro.txt", EvidenceHash: strings.Repeat("a", 64), At: time.Now()},
+		}}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(auditFindings(), "\n")
+	if !strings.Contains(got, "missing from") {
+		t.Fatalf("want the missing evidence reported, got:\n%s", got)
+	}
+}
+
+// spec: B-AUDIT-03
+func TestAnAgentCannotMoveAnIssueWhoseHistoryFailsTheAudit(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_EVIDENCE", t.TempDir())
+	t.Setenv("ANDON_ACT_FOR_PERSON", "the person fixes a tampered issue")
+	s, _ := store()
+	is, _ := s.Create(func(int) tracker.Issue {
+		// Edited by hand: planning, with no history getting it there.
+		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", State: "planning"}
+	})
+	id := strconv.Itoa(is.ID)
+	err := issueMove(s, []string{id, "building", "--as", "architect", "--reason", "one change in impl.go"})
+	if err == nil || !strings.Contains(err.Error(), "audit") {
+		t.Fatalf("want an audit refusal, got %v", err)
+	}
+	if err := issueMove(s, []string{id, "needs-person", "--as", "person", "--reason", "history was edited by hand"}); err != nil {
+		t.Fatalf("the person must still be able to pull it: %v", err)
+	}
+}
+
+// issueInBuilding takes a new feature to building through the real moves, so
+// its history is one the audit accepts.
+func issueInBuilding(t *testing.T, s tracker.Backend, branchName string) tracker.Issue {
+	t.Helper()
+	t.Setenv("ANDON_ACT_FOR_PERSON", "lab test approves the spec")
+	is, err := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", State: "proposed", Branch: branchName}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := filepath.Join(t.TempDir(), "spec.md")
+	mustWrite(t, spec, "# spec\n")
+	id := strconv.Itoa(is.ID)
+	for _, mv := range [][]string{
+		{"specifying", "--as", "pm"},
+		{"spec-review", "--as", "pm", "--evidence", spec},
+		{"approved", "--as", "person"},
+		{"planning", "--as", "architect"},
+		{"building", "--as", "architect", "--reason", "one change in impl.go"},
+	} {
+		if err := issueMove(s, append([]string{id}, mv...)); err != nil {
+			t.Fatalf("move to %s: %v", mv[0], err)
+		}
+	}
+	got, _ := s.Get(is.ID)
+	return got
+}
+
+// spec: B-GUIDE-01
+func TestTheGuideIsPrintedFromTheRulesItDescribes(t *testing.T) {
+	var b strings.Builder
+	if err := guide(&b, config.Defaults()); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, e := range tracker.Default().Moves {
+		if row := e.From + " → " + e.To + " | " + e.Actor; !strings.Contains(out, row) {
+			t.Errorf("the guide is missing the edge %q", row)
+		}
+	}
+	for role := range branch.Lanes(config.Defaults()) {
+		if !strings.Contains(out, "**"+role+"**") {
+			t.Errorf("the guide is missing %s's lane", role)
+		}
+	}
+	for _, want := range []string{
+		"adn issue brief", "needs-person", strconv.Itoa(tracker.Default().MaxReturns), strconv.Itoa(tracker.Default().MaxPasses),
+		"**The lesson.**", "superseded_by", "Role:", "adn audit",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the guide does not mention %q", want)
+		}
+	}
+	if strings.Contains(out, "{{") {
+		t.Errorf("the guide has an unfilled placeholder")
+	}
+}
+
+// spec: B-INIT-03
+func TestAdoptingARepoAsksBeforeChangingItsInstructionFiles(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	chdir(t, dir)
+	mustWrite(t, "AGENTS.md", "# mine\n")
+	mustWrite(t, "CLAUDE.md", "# claude rules\n")
+	args := []string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go"}
+
+	defer func(p string) { ttyPath = p }(ttyPath)
+	ttyPath = filepath.Join(dir, "no-terminal")
+	if err := cmdInit(args); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile("AGENTS.md"); string(b) != "# mine\n" {
+		t.Fatalf("changed AGENTS.md without a yes: %q", b)
+	}
+	if b, _ := os.ReadFile("CLAUDE.md"); string(b) != "# claude rules\n" {
+		t.Fatalf("changed CLAUDE.md without a yes: %q", b)
+	}
+
+	for range 2 {
+		if err := cmdInit(append(args, "--yes")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agents, _ := os.ReadFile("AGENTS.md")
+	if n := strings.Count(string(agents), "adn issue brief"); n != 1 {
+		t.Errorf("AGENTS.md mentions the brief %d times, want once:\n%s", n, agents)
+	}
+	claude, _ := os.ReadFile("CLAUDE.md")
+	if !strings.HasPrefix(string(claude), "@AGENTS.md\n") || strings.Count(string(claude), "@AGENTS.md") != 1 {
+		t.Errorf("CLAUDE.md should import AGENTS.md once, first:\n%s", claude)
+	}
+}
+
+// spec: B-LANE-02
+func TestTheHookReadsTheRoleWhereGitDoes(t *testing.T) {
+	labRepo(t)
+	mustWrite(t, "impl.go", "package x\n\n// changed\n")
+	mustGit(t, ".", "add", "-A")
+	msg := filepath.Join(t.TempDir(), "msg")
+	mustWrite(t, msg, "change\n\nRole: developer\n\nCo-Authored-By: someone <a@example.invalid>\n")
+	if err := run([]string{"hook", "commit-msg", msg}); err == nil || !strings.Contains(err.Error(), "trailer") {
+		t.Fatalf("a Role line outside the trailer block was accepted: %v", err)
+	}
+	mustWrite(t, msg, "change\n\nRole: developer\nCo-Authored-By: someone <a@example.invalid>\n")
+	if err := run([]string{"hook", "commit-msg", msg}); err != nil {
+		t.Fatalf("a Role trailer was refused: %v", err)
+	}
+}
+
+// spec: B-INIT-04
+func TestInitRecordsTheBranchTheRepoIsOn(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q", "-b", "master")
+	chdir(t, dir)
+	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go", "--yes"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Main != "master" {
+		t.Fatalf("main = %q, want master", cfg.Main)
+	}
+}
+
+// spec: B-BRIEF-01
+func TestABriefWithNoBranchSaysSo(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	s, _ := store()
+	is, _ := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "proposed"}
+	})
+	out := captureStdout(t, func() error { return issueBrief(s, []string{strconv.Itoa(is.ID)}) })
+	if !strings.Contains(out, "Branch: none recorded") || !strings.Contains(out, "git switch -c issue-") || !strings.Contains(out, "Never commit to the main branch") {
+		t.Fatalf("the brief does not say it has no branch:\n%s", out)
+	}
+	mustGit(t, ".", "switch", "-q", "-c", "issue-1")
+	out = captureStdout(t, func() error { return issueBrief(s, []string{strconv.Itoa(is.ID)}) })
+	if !strings.Contains(out, "is on branch issue-1") || strings.Contains(out, "git switch -c") {
+		t.Fatalf("on a branch already, the brief still says to create one:\n%s", out)
+	}
+	putIn(t, s, is.ID, "spec-review")
+	err := issueBrief(s, []string{strconv.Itoa(is.ID)})
+	if err == nil || !strings.Contains(err.Error(), "adn issue move 1 approved --as person") {
+		t.Fatalf("a person's step does not name the person's command: %v", err)
+	}
+}
+
+func captureStdout(t *testing.T, fn func() error) string {
+	t.Helper()
+	r, w, _ := os.Pipe()
+	saved := os.Stdout
+	os.Stdout = w
+	err := fn()
+	os.Stdout = saved
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// mustGit runs git in dir and fails the test if it fails.
+func mustGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := gitOut(dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// mustWrite writes a file, creating its folder, and fails the test on error.
+func mustWrite(t *testing.T, name, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// chdir moves the test into dir and back when it ends.
+func chdir(t *testing.T, dir string) {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(wd); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// spec: B-VERSION-01
+func TestABuildFromSourceSaysDev(t *testing.T) {
+	out := captureStdout(t, func() error { return cmdVersion() })
+	if strings.TrimSpace(out) != "adn dev" {
+		t.Fatalf("got %q", out)
+	}
+}
+
+// spec: B-TRACK-01
+func TestAndonTrackerPicksTheBackend(t *testing.T) {
+	t.Setenv("ANDON_EVIDENCE", "")
+	t.Setenv("ANDON_TRACKER", "github:lab/issues")
+	if _, err := store(); err == nil || !strings.Contains(err.Error(), "ANDON_EVIDENCE") {
+		t.Fatalf("a GitHub tracker without an evidence store: got %v", err)
+	}
+	t.Setenv("ANDON_EVIDENCE", t.TempDir())
+	s, err := store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gh, ok := s.(tracker.GitHub); !ok || gh.Repo != "lab/issues" {
+		t.Fatalf("got %#v", s)
+	}
+	t.Setenv("ANDON_TRACKER", "github:no-slash")
+	if _, err := store(); err == nil {
+		t.Fatal("a repo without an owner was accepted")
+	}
+	dir := t.TempDir()
+	t.Setenv("ANDON_TRACKER", dir)
+	if s, err := store(); err != nil || s.(tracker.Local).Dir != dir {
+		t.Fatalf("a directory: got %#v, %v", s, err)
+	}
+}
+
+// spec: B-GUIDE-02
+func TestTheGuideDrawsEveryState(t *testing.T) {
+	var b strings.Builder
+	if err := guide(&b, config.Defaults()); err != nil {
+		t.Fatal(err)
+	}
+	text := b.String()
+	if !strings.Contains(text, "## Every move and its guards") {
+		t.Error("no section on moves and their guards")
+	}
+	_, rest, ok := strings.Cut(text, "## The flow at a glance")
+	if !ok {
+		t.Fatal("no flow diagram section")
+	}
+	section, _, _ := strings.Cut(rest, "\n## ")
+	_, drawing, ok := strings.Cut(section, "```text\n")
+	drawing, _, closed := strings.Cut(drawing, "```")
+	if !ok || !closed {
+		t.Fatal("the diagram is not in a text block")
+	}
+	words := map[string]bool{}
+	for w := range strings.FieldsFuncSeq(drawing, func(r rune) bool {
+		return r != '-' && (r < 'a' || r > 'z')
+	}) {
+		words[w] = true
+	}
+	for _, s := range tracker.Default().StateOrder() {
+		if !words[s] {
+			t.Errorf("state %q is not in the diagram", s)
+		}
+	}
+}
+
+// spec: B-GUIDE-02
+// spec: B-WORKFLOW-01
+func TestTheGuideDescribesARepoThatChangedItsWorkflow(t *testing.T) {
+	cfg, err := config.Parse([]byte(withDesigner(t, initSettings(t))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	if err := guide(&b, cfg); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	for _, want := range []string{
+		"This repo has its own workflow",
+		"design-review  designer's turn",
+		"| verifying → design-review | tester |",
+		"| design-review → reviewing | designer |",
+		"| design-review | designer | the designer checks what users see |",
+		"- **designer** writes docs/design/**",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the guide does not say %q", want)
+		}
+	}
+	if strings.Contains(out, "```text\n          proposed") || strings.Contains(out, "{{") {
+		t.Error("the guide shows the built-in drawing or an unfilled placeholder")
+	}
+}
+
+// spec: B-ROLES-02
+func TestRolesDiffShowsWhatTheRepoChanged(t *testing.T) {
+	labRepo(t)
+	tester, _ := os.ReadFile("andon/roles/tester.md")
+	mustWrite(t, "andon/roles/tester.md", string(tester)+"Attach a video of up to 90 seconds.\n")
+	if err := os.Remove("andon/roles/reviewer.md"); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, "andon/roles/designer.md", "You check what users see.\n")
+	settings, _ := os.ReadFile(config.FileName)
+	mustWrite(t, config.FileName, withDesigner(t, string(settings)))
+	out := captureStdout(t, func() error { return run([]string{"roles", "diff"}) })
+	for _, want := range []string{
+		"pm: andon/roles/pm.md is the same as the built-in one",
+		"tester: andon/roles/tester.md differs",
+		"+Attach a video of up to 90 seconds.",
+		"reviewer: andon/roles/reviewer.md is missing",
+		"designer: added by this repo, instructions in andon/roles/designer.md",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
+// newIssue files an issue with `adn issue new` and returns it.
+func newIssue(t *testing.T, s tracker.Backend, title string) tracker.Issue {
+	t.Helper()
+	before, _ := s.All()
+	captureStdout(t, func() error { return issueNew(s, []string{"--as", "pm", "--type", "feature", title}) })
+	all, _ := s.All()
+	if len(all) != len(before)+1 {
+		t.Fatalf("issue new did not file %q", title)
+	}
+	return all[len(all)-1]
+}
+
+// putIn has the person pull an issue aside and put it back in a state, so
+// one later move can be tested with a history the audit accepts.
+func putIn(t *testing.T, s tracker.Backend, id int, state string) {
+	t.Helper()
+	t.Setenv("ANDON_ACT_FOR_PERSON", "lab test arranges the issue")
+	n := strconv.Itoa(id)
+	if err := issueMove(s, []string{n, "needs-person", "--as", "person", "--reason", "set up for a test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := issueMove(s, []string{n, state, "--as", "person", "--reason", "set up for a test"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// spec: B-WORKFLOW-02
+// spec: B-ROLES-01
+func TestAnIssueKeepsTheWorkflowItStartedWith(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_EVIDENCE", t.TempDir())
+	s, _ := store()
+	before := newIssue(t, s, "filed under the built-in workflow")
+
+	settings, _ := os.ReadFile(config.FileName)
+	tester, _ := os.ReadFile("andon/roles/tester.md")
+	commitAs(t, "person", map[string]string{
+		config.FileName:           withDesigner(t, string(settings)),
+		"andon/roles/designer.md": "You are the designer. Record what users see.\n",
+		"andon/roles/tester.md":   string(tester) + "Attach a video of up to 90 seconds.\n",
+	})
+	after := newIssue(t, s, "filed after the designer step was added")
+	if before.Workflow == "" || before.Workflow == after.Workflow {
+		t.Fatalf("workflow fingerprints: before %q, after %q", before.Workflow, after.Workflow)
+	}
+
+	out := filepath.Join(t.TempDir(), "verified.txt")
+	mustWrite(t, out, "checked against the spec\n")
+	for _, is := range []tracker.Issue{before, after} {
+		putIn(t, s, is.ID, "verifying")
+	}
+	brief := captureStdout(t, func() error { return issueBrief(s, []string{strconv.Itoa(before.ID)}) })
+	if !strings.Contains(brief, "Attach a video of up to 90 seconds.") {
+		t.Errorf("the tester's brief does not print the repo's edited instructions:\n%s", brief)
+	}
+	if err := issueMove(s, []string{strconv.Itoa(before.ID), "reviewing", "--as", "tester", "--evidence", out}); err != nil {
+		t.Errorf("the older issue lost its workflow: %v", err)
+	}
+	if err := issueMove(s, []string{strconv.Itoa(after.ID), "reviewing", "--as", "tester", "--evidence", out}); err == nil {
+		t.Error("the newer issue skipped the designer's step")
+	}
+	if err := issueMove(s, []string{strconv.Itoa(after.ID), "design-review", "--as", "tester", "--evidence", out}); err != nil {
+		t.Fatalf("the newer issue cannot reach the designer: %v", err)
+	}
+	brief = captureStdout(t, func() error { return issueBrief(s, []string{strconv.Itoa(after.ID)}) })
+	if !strings.Contains(brief, "You are the designer for issue") || !strings.Contains(brief, "Record what users see.") {
+		t.Errorf("the designer's brief does not print the repo's designer instructions:\n%s", brief)
+	}
+
+	copyOf := evStore().Path(after.Workflow, workflowExt)
+	if err := os.WriteFile(copyOf, []byte(`{"states":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(issueFindings(s, after), "\n"); !strings.Contains(got, "workflow") {
+		t.Errorf("an edited workflow copy was not reported: %q", got)
+	}
+}
+
+// spec: B-VERSION-01
+func TestTheVersionNamesWhatIsRunning(t *testing.T) {
+	checkout := &debug.BuildInfo{Main: debug.Module{Version: "v0.0.0-20261214065304-49f7088b5f24+dirty"}, Settings: []debug.BuildSetting{
+		{Key: "vcs.revision", Value: "49f7088b5f24aaaa"}, {Key: "vcs.modified", Value: "true"}}}
+	installed := &debug.BuildInfo{Main: debug.Module{Version: "v1.2.3"}}
+	for _, c := range []struct {
+		version, commit string
+		info            *debug.BuildInfo
+		want            string
+	}{
+		{"1.2.3", "a1b2c3d", nil, "1.2.3 (a1b2c3d)"},
+		{"dev", "", checkout, "dev (49f7088, modified)"},
+		{"dev", "", installed, "v1.2.3"},
+		{"dev", "", nil, "dev"},
+	} {
+		if got := versionString(c.version, c.commit, c.info); got != c.want {
+			t.Errorf("versionString(%q, %q) = %q, want %q", c.version, c.commit, got, c.want)
+		}
+	}
+	for _, flag := range []string{"--version", "-v", "version"} {
+		if out := captureStdout(t, func() error { return run([]string{flag}) }); !strings.HasPrefix(out, "adn ") {
+			t.Errorf("%s printed %q", flag, out)
+		}
+	}
+}

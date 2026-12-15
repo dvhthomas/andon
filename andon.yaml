@@ -1,0 +1,29 @@
+# andon.yaml: this repo's settings for andon.
+#
+# It belongs to the person: no agent may change it (the commit hook refuses).
+# `adn guide` explains every part; `adn check` reads it and says what
+# is wrong. An unknown key is an error, so a typo cannot be silently ignored.
+#
+# This repo uses the built-in roles and workflow, so it lists neither. It has
+# no andon/ folder either: the command is built from cmd/adn.
+# `adn init` in a new repo writes both out, ready to edit.
+
+# The repo's name. Issues record it, so they can be told apart.
+name: andon
+
+# The gate: commands that must all pass, run in order by `adn gate`.
+gate:
+  - "gofmt -l . | (! grep .)"
+  - "go vet ./..."
+  - "go fix -diff ./..."
+  - "golangci-lint run ./..."
+  - "go test ./..."
+
+# Patterns for the product's code, and for its tests. Tests win where both
+# match. The red check uses these to tell tests from the code they test.
+implementation: ["*.go", "cmd/**/*.go", "internal/**/*.go", "internal/scaffold/templates/**"]
+tests: ["**/*_test.go"]
+
+# Files andon's checks leave alone: test fixtures, and the templates
+# init copies into other repos (their links point into those repos).
+ignore: ["**/testdata/**", "internal/scaffold/templates/**"]

@@ -1,0 +1,185 @@
+package scaffold
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/dvhthomas/andon/internal/branch"
+	"github.com/dvhthomas/andon/internal/config"
+	"github.com/dvhthomas/andon/internal/tracker"
+)
+
+// RolesDir is where init writes each role's instructions.
+const RolesDir = "andon/roles"
+
+// BuiltinRole returns the instructions built into andon for a role,
+// or for "common", the ones every role shares.
+func BuiltinRole(name string) ([]byte, error) {
+	return templates.ReadFile("templates/" + RolesDir + "/" + name + ".md")
+}
+
+// q quotes a string for YAML. JSON strings are valid YAML, and quoting every
+// value keeps patterns like `**` and commands with `|` from being misread.
+func q(s string) string {
+	raw, _ := json.Marshal(s) // a string always marshals
+	return string(raw)
+}
+
+// list renders patterns as a YAML list, each once, in their first order.
+func list(v []string) string {
+	var quoted []string
+	seen := map[string]bool{}
+	for _, s := range v {
+		if !seen[s] {
+			seen[s] = true
+			quoted = append(quoted, q(s))
+		}
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
+// settings renders andon.yaml: the repo's own choices, then the built-in
+// roles and workflow spelled out, each key explained, ready to edit.
+func settings(cfg config.Config) []byte {
+	var b strings.Builder
+	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+
+	line("# andon.yaml: this repo's settings for andon.")
+	line("#")
+	line("# It belongs to the person: no agent may change it (the commit hook refuses).")
+	line("# `adn guide` explains every part; `adn check` reads it and says what")
+	line("# is wrong. An unknown key is an error, so a typo cannot be silently ignored.")
+	line("")
+	line("# The repo's name. Issues record it, so they can be told apart.")
+	line("name: %s", q(cfg.Name))
+	line("")
+	line("# The gate: commands that must all pass, run in order by `adn gate`.")
+	line("gate:")
+	for _, c := range cfg.Gate {
+		line("  - %s", q(c))
+	}
+	line("")
+	line("# Patterns for the product's code, and for its tests. Tests win where both")
+	line("# match. The red check uses these to tell tests from the code they test.")
+	line("implementation: %s", list(cfg.Implementation))
+	line("tests: %s", list(cfg.Tests))
+	if cfg.Main != "" && cfg.Main != "main" {
+		line("")
+		line("# The branch finished work is merged into.")
+		line("main: %s", q(cfg.Main))
+	}
+	if cfg.AdoptedAt != "" {
+		line("")
+		line("# The commit this repo adopted andon at. Commits before it are not")
+		line("# judged by andon's rules.")
+		line("adopted_at: %s", q(cfg.AdoptedAt))
+	}
+	line("")
+	line("# How andon spots one failing test in the gate's output: a regular")
+	line("# expression (Go syntax) matching the line a failing test prints. Gate passes")
+	line("# count these lines to tell progress from going round in circles, and the red")
+	line("# check uses them to tell a failing test from code that does not build. The")
+	line("# default fits Go. For another test runner, set the line it prints, e.g.")
+	line("# \"(?m)^not ok \" for TAP, or \"(?m)^FAILED \" for pytest.")
+	line("failure_line: %s", q(cfg.FailureLine))
+	line("")
+	line("# The commands the red check runs to show the branch's tests fail without")
+	line("# its code. Leave it out to use the gate; set it when the gate is slow or")
+	line("# does more than run tests, e.g. red: [\"go test ./...\"].")
+	line("# red: []")
+	line("")
+	line("# The standing spec: what the product must do today, one item per heading.")
+	line("spec: %s", q(cfg.Spec))
+	line("")
+	line("# Paths that are data, not part of the repo's description: test fixtures,")
+	line("# templates, generated output. `adn check` and the red check skip them.")
+	line("ignore: %s", list(cfg.Ignore))
+	line("")
+	line("# Size caps that keep what every agent reads first short: the root")
+	line("# AGENTS.md and each nested AGENTS.md in bytes, and how many nested ones.")
+	line("agents_cap_bytes: %d", cfg.AgentsCapBytes)
+	line("nested_agents_cap_bytes: %d", cfg.NestedAgentsCapBytes)
+	line("nested_agents_max: %d", cfg.NestedAgentsMax)
+	line("")
+	line("# Instructions every role's brief starts with.")
+	line("shared_instructions: %s", q(RolesDir+"/common.md"))
+	line("")
+	line("# The agent roles. For each: its instructions file, which `adn issue")
+	line("# brief` prints to the agent playing it; `write`, the patterns of files it")
+	line("# may change; and `never_write`, exceptions to those. Edit a role's file to")
+	line("# change what it is told. Add a role by adding an entry here and its file,")
+	line("# then giving it a state in the workflow below. The person is built in and")
+	line("# not listed: the person may change anything.")
+	line("roles:")
+	lanes := branch.BuiltinLanes(cfg)
+	for _, name := range cfg.RoleNames() {
+		l := lanes[name]
+		line("  %s:", name)
+		line("    instructions: %s", q(RolesDir+"/"+name+".md"))
+		line("    write: %s", list(l.Write))
+		if len(l.NeverWrite) > 0 {
+			line("    never_write: %s", list(l.NeverWrite))
+		}
+	}
+	line("")
+	w := tracker.Default()
+	line("# The workflow: the states an issue moves through, and the allowed moves.")
+	line("# A change here applies only to issues created after it: each issue keeps a")
+	line("# copy of the workflow it started with.")
+	line("workflow:")
+	line("  # Where a new issue of each type begins. These are the repo's issue types.")
+	line("  start:")
+	for _, typ := range sortedKeys(w.Start) {
+		line("    %s: %s", typ, w.Start[typ])
+	}
+	line("")
+	line("  # The state where gate passes are recorded (`adn gate --issue N`).")
+	line("  build_state: %s", w.BuildState)
+	line("  # How often one backward move may be used on one issue, and how many gate")
+	line("  # passes the build state allows. Past either, the issue goes to needs-person.")
+	line("  max_returns: %d", w.MaxReturns)
+	line("  max_passes: %d", w.MaxPasses)
+	line("")
+	line("  # Each state, with the role whose turn it is and what it means. Two states")
+	line("  # are built in and not listed: needs-person (the person decides) and done.")
+	line("  states:")
+	for _, st := range w.StateOrder() {
+		if s, ok := w.States[st]; ok {
+			line("    %s:", st)
+			line("      role: %s", s.Role)
+			line("      means: %s", q(s.Means))
+		}
+	}
+	line("")
+	line("  # Each allowed move. The role whose turn it is in `from` makes it.")
+	line("  #   evidence: what it must hand over, any one of: file (a non-empty file),")
+	line("  #     gate (a gate pass for the current code), reason (a sentence of three")
+	line("  #     words or more), spec (an ID in the standing spec). None: nothing.")
+	line("  #   checks: what andon checks before allowing it:")
+	for _, c := range sortedKeys(tracker.CheckNames) {
+		line("  #     %s: %s", c, tracker.CheckNames[c])
+	}
+	line("  #   rework: true for a move backwards; each is capped by max_returns.")
+	line("  moves:")
+	for _, e := range w.Moves {
+		line("    - from: %s", e.From)
+		line("      to: %s", e.To)
+		if len(e.Accepts) > 0 {
+			line("      evidence: %s", list(e.Accepts))
+		}
+		if len(e.Checks) > 0 {
+			line("      checks: %s", list(e.Checks))
+		}
+		if e.Rework {
+			line("      rework: true")
+		}
+	}
+	return []byte(b.String())
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	return slices.Sorted(maps.Keys(m))
+}
