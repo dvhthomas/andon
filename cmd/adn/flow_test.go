@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -325,5 +326,80 @@ func TestABriefSendsTheAgentToWhereTheBranchIs(t *testing.T) {
 	out = captureStdout(t, func() error { return issueBrief(s, []string{n}) })
 	if !strings.Contains(out, "Work in: "+wt+"\n") || !strings.Contains(out, "already checked out there") {
 		t.Fatalf("the brief does not send the agent to the worktree %s:\n%s", wt, out)
+	}
+}
+
+// spec: B-CHECK-01
+func TestADocMayNameWhatTheBuildMakes(t *testing.T) {
+	labRepo(t)
+	commit(t, map[string]string{
+		".gitignore":      "docs/site/\n*.db\n",
+		"docs/ops/run.md": "The build writes `docs/site/index.html` and `docs/site/`; the app keeps `docs/app.db`.\n",
+	})
+	if err := cmdCheck(); err != nil {
+		t.Fatalf("a path the repo tells git to ignore was reported missing: %v", err)
+	}
+	commit(t, map[string]string{"docs/ops/run.md": "The handler is `docs/gone.go`.\n"})
+	if err := cmdCheck(); err == nil {
+		t.Fatal("a missing file that git does not ignore passed the check")
+	}
+}
+
+// spec: B-INIT-05
+func TestInitProposesTheSettingsAndWritesThemOnlyWithAYes(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "shop")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	chdir(t, dir)
+	mustWrite(t, "Taskfile.yml", "version: '3'\ntasks:\n  check:\n    cmds: [go test ./...]\n")
+	mustWrite(t, "go.mod", "module shop\n")
+	mustWrite(t, "a.go", "package shop\n")
+	mustWrite(t, "a_test.go", "package shop\n")
+
+	defer func(p string) { ttyPath = p }(ttyPath)
+	ttyPath = filepath.Join(dir, "no-terminal")
+	var initErr error
+	out := captureStdout(t, func() error {
+		initErr = cmdInit(nil)
+		return nil
+	})
+	if initErr == nil || !strings.Contains(initErr.Error(), "--yes") {
+		t.Errorf("with no one to say yes, init should stop and name --yes; got %v", initErr)
+	}
+	if _, err := os.Stat("andon.yaml"); err == nil {
+		t.Fatal("wrote andon.yaml without a yes")
+	}
+	for _, want := range []string{"task check", "Taskfile.yml has a check task", "**/*_test.go", "shop"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the proposal shown should include %q:\n%s", want, out)
+		}
+	}
+
+	if err := cmdInit([]string{"--yes", "--tests", "*_test.go"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Name != "shop" || !slices.Equal(cfg.Gate, []string{"task check"}) || !slices.Equal(cfg.Implementation, []string{"**/*.go"}) {
+		t.Errorf("proposed settings not written: name %q gate %q impl %q", cfg.Name, cfg.Gate, cfg.Implementation)
+	}
+	if !slices.Equal(cfg.Tests, []string{"*_test.go"}) {
+		t.Errorf("a flag should replace the proposal: tests %q", cfg.Tests)
+	}
+}
+
+// spec: B-INIT-05
+func TestInitSaysWhatItCouldNotWorkOut(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	chdir(t, dir)
+	mustWrite(t, "notes.txt", "hi\n")
+	err := cmdInit([]string{"--yes"})
+	if err == nil || !strings.Contains(err.Error(), "--gate") || !strings.Contains(err.Error(), "--impl") {
+		t.Fatalf("want a refusal naming the flags to give; got %v", err)
 	}
 }

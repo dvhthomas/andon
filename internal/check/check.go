@@ -22,8 +22,17 @@ type Problem struct {
 
 func (p Problem) String() string { return p.Rule + ": " + p.Path + ": " + p.Msg }
 
-// Run applies every rule.
-func Run(fsys fs.FS, cfg config.Config) []Problem {
+// Ignored says which of the given repo paths the repo tells git to ignore:
+// build output, dependencies, files the app writes as it runs. A doc may
+// name such a path though no clean checkout has it.
+type Ignored func(paths []string) map[string]bool
+
+// Run applies every rule, treating no path as ignored.
+func Run(fsys fs.FS, cfg config.Config) []Problem { return RunWith(fsys, cfg, nil) }
+
+// RunWith applies every rule; a doc reference to a path that ignored reports
+// is not a problem. ignored may be nil.
+func RunWith(fsys fs.FS, cfg config.Config, ignored Ignored) []Problem {
 	var files []string
 	for _, f := range listFiles(fsys) {
 		if !glob.Any(cfg.Ignore, f) {
@@ -32,7 +41,7 @@ func Run(fsys fs.FS, cfg config.Config) []Problem {
 	}
 	var out []Problem
 	out = append(out, AgentsFiles(fsys, cfg, files)...)
-	out = append(out, References(fsys, cfg, files)...)
+	out = append(out, References(fsys, cfg, files, ignored)...)
 	out = append(out, Notes(fsys, cfg, files)...)
 	out = append(out, Decisions(fsys, cfg, files)...)
 	out = append(out, SpecTrace(fsys, cfg, files)...)

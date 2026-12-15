@@ -127,14 +127,17 @@ you (an issue in `needs-person`). Agents cannot make these moves.
 git init -b main my-app
 cd my-app
 go mod init example.com/my-app
-adn init --name my-app \
-  --gate "gofmt -l . | (! grep .)" --gate "go vet ./..." \
-  --gate "go fix -diff ./..." --gate "go test ./..." \
-  --impl "**/*.go" --tests "**/*_test.go"
+adn init                          # shows the settings it works out, asks, writes them
 git add -A
 git commit -m "Adopt andon" -m "Role: person"
 adn check                         # prints: check: ok
 ```
+
+`adn init` reads the repo and proposes each setting with where it came
+from: the name is the folder's, the gate is `go vet ./...` and `go test ./...`
+because of go.mod, and so on. Type yes to write them. To change one, give its
+flag, such as `adn init --gate "make ci"`; `adn help init` lists them. A repo
+it cannot read the settings from makes it stop and name the flag to give.
 
 The second `-m` makes `Role: person` the last paragraph of the message. Every
 commit needs a `Role:` line there, naming who made it; the commit hook
@@ -165,8 +168,10 @@ When it finishes, run `adn issue ready` to see whose turn it is, and
 
 ## First setup: an existing repo
 
-1. **Run init** in the repo, with its real gate commands, as above. Where you
-   already have a file, init keeps yours and asks before changing it:
+1. **Run `adn init`** in the repo. It proposes the settings, as above: on a
+   repo with a Taskfile or Makefile, the gate is its check or test task, and
+   docs folders of dated plans or reports are left out of the doc checks.
+   Read what it shows before typing yes. Where you already have a file, init keeps yours and asks before changing it:
    - an `AGENTS.md`: may it add one line telling agents to run
      `adn issue brief <N>`?
    - a CLAUDE.md or GEMINI.md: may it add `@AGENTS.md` as the first line?

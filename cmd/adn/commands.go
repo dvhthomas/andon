@@ -57,11 +57,11 @@ type initOpts struct {
 }
 
 func (o *initOpts) define(fs *flag.FlagSet) {
-	fs.StringVar(&o.name, "name", "", "Required. The repo's name, written to andon.yaml as `NAME`. Issues record it, so issues for different repos in one tracker can be told apart; use something short and stable, such as the repository's directory name.")
-	fs.Var(&o.gate, "gate", "Required, and may be given more than once. One `COMMAND` the gate runs, through the shell, from the repo's root; the gate passes only if every command exits 0, run in the order given. Quote it, e.g. --gate 'go test ./...'. Typically formatting, lint and tests.")
-	fs.Var(&o.impl, "impl", "Required, and may be given more than once. A `PATTERN` matching the product's code, e.g. '*.go' or 'src/**'. `*` matches within one folder, `**` across folders. The red check uses it to tell code from tests.")
-	fs.Var(&o.test, "tests", "Required, and may be given more than once. A `PATTERN` matching test files, e.g. '*_test.go' or 'tests/**'. Where a file matches both --impl and --tests, it counts as a test.")
-	fs.BoolVar(&o.yes, "yes", false, "Make every offered change to files the repo already had (AGENTS.md, CLAUDE.md, GEMINI.md) without asking. Without it, init asks about each one at the terminal, and a change you decline is printed so you can make it yourself.")
+	fs.StringVar(&o.name, "name", "", "The repo's name, written to andon.yaml as `NAME`; by default the repo's folder name. Issues record it, so issues for different repos in one tracker can be told apart; use something short and stable, such as the repository's directory name.")
+	fs.Var(&o.gate, "gate", "May be given more than once; replaces the gate init works out. One `COMMAND` the gate runs, through the shell, from the repo's root; the gate passes only if every command exits 0, run in the order given. Quote it, e.g. --gate 'go test ./...'. Typically formatting, lint and tests.")
+	fs.Var(&o.impl, "impl", "May be given more than once; replaces the patterns init works out. A `PATTERN` matching the product's code, e.g. '*.go' or 'src/**'. `*` matches within one folder, `**` across folders. The red check uses it to tell code from tests.")
+	fs.Var(&o.test, "tests", "May be given more than once; replaces the patterns init works out. A `PATTERN` matching test files, e.g. '*_test.go' or 'tests/**'. Where a file matches both --impl and --tests, it counts as a test.")
+	fs.BoolVar(&o.yes, "yes", false, "Accept the settings init works out, and make every offered change to files the repo already had (AGENTS.md, CLAUDE.md, GEMINI.md), without asking. Without it, init asks at the terminal; with no terminal it writes nothing. A change to an existing file you decline is printed so you can make it yourself.")
 }
 
 type baseOpts struct{ base string }
@@ -127,13 +127,16 @@ func commands() []command {
 	return []command{
 		{
 			Name: "init", Group: groupRepo,
-			Synopsis: "--name NAME --gate COMMAND --impl PATTERN --tests PATTERN [--yes]",
+			Synopsis: "[--name NAME] [--gate COMMAND] [--impl PATTERN] [--tests PATTERN] [--yes]",
 			Summary:  "set a repo up for andon; never overwrites a file",
 			About: "Run once by the person, from the root of a git repo, new or existing. It writes andon.yaml (the repo's settings, with the built-in roles and workflow spelled out and every key explained), each role's instructions in andon/roles/, AGENTS.md, SPEC.md, the docs folders, and the git hooks in .githooks, and points git at those hooks (core.hooksPath).\n\n" +
+				"With no flags, init works the settings out from the repo and shows each with where it came from, then asks before writing: the name is the repo's folder; the gate is the Taskfile's check or test task, the Makefile's check or test target, or the language's own tests (go.mod, package.json, Cargo.toml); the code patterns come from the source files present, the test patterns from the test files and e2e, tests or __tests__ folders present; and a docs folder whose every file is dated (plans, reports) is ignored. A flag replaces that one setting. If the repo shows nothing for one, init stops and names the flag to give.\n\n" +
 				"A file that already exists is never overwritten; it is listed as kept. In a repo with commits, andon adopts the current commit: earlier history is not judged. The branch you are on becomes the main branch work merges into. If AGENTS.md, CLAUDE.md or GEMINI.md already exist, init offers the one change each needs so agents find andon, and asks first unless --yes is given.",
 			Flags: func(fs *flag.FlagSet) { (&initOpts{}).define(fs) },
 			Examples: []example{
-				{"adn init --name shop --gate 'go vet ./...' --gate 'go test ./...' --impl '*.go' --tests '*_test.go'", "set up a Go repo whose gate is vet then tests"},
+				{"adn init", "show the settings worked out from the repo, and write them after a yes"},
+				{"adn init --gate 'make ci'", "the same, but with this gate instead of the one found"},
+				{"adn init --name shop --gate 'go vet ./...' --gate 'go test ./...' --impl '*.go' --tests '*_test.go'", "give every setting; nothing is worked out or asked"},
 				{"adn init --name web --gate 'npm test' --impl 'src/**' --tests 'src/**/*.test.ts' --yes", "set up a web app, accepting the offered edits to existing files"},
 			},
 			Run: cmdInit,
@@ -164,7 +167,7 @@ func commands() []command {
 		{
 			Name: "check", Group: groupChecks,
 			Summary: "the repo's description of itself is still true",
-			About: "Checks, without running any code, that what the repo says about itself holds: AGENTS.md exists and is within its size cap (agents_cap_bytes in andon.yaml), every nested AGENTS.md is listed in the root one, every path written in `code` in the docs exists, knowledge notes and decisions are well formed, and every spec item a test cites is in the spec.\n\n" +
+			About: "Checks, without running any code, that what the repo says about itself holds: AGENTS.md exists and is within its size cap (agents_cap_bytes in andon.yaml), every nested AGENTS.md is listed in the root one, every repo path written in `code` in the docs exists (a path under one of the repo's top-level folders, one starting ./ or ../, or a bare file name found anywhere; import paths and the like are not paths), knowledge notes and decisions are well formed, and every spec item a test cites is in the spec.\n\n" +
 				"Prints each problem with its rule and place, and exits non-zero if there are any. The gate runs it too, so a doc that names a missing file fails the build like a failing test.",
 			Examples: []example{{"adn check", "e.g. references: docs/ops/run.md:4: `scripts/deploy.sh` does not exist"}},
 			Run:      func([]string) error { return cmdCheck() },

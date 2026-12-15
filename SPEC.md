@@ -8,8 +8,12 @@ What andon must do today. Tests cite items with `spec: <ID>`;
 ### B-CHECK-01 Doc references resolve
 A path a doc names in `code` must exist. Example: after renaming
 web/handler.go to web/handlers.go, every doc that still names the old file in
-code formatting fails. Routes such as `/api/convert`, URLs, fenced code blocks,
-and paths with an `<placeholder>` are not checked.
+code formatting fails. Text in code formatting is a claim about the repo only
+when it starts with ./ or ../, its first folder is a top-level file or folder
+of the repo, or it is a bare file name, which is found anywhere in the repo.
+So import paths, MIME types, platform names and patterns relative to some
+other folder are not checked; nor are routes such as `/api/convert`, URLs,
+fenced code blocks, and paths with an `<placeholder>`.
 
 ### B-CHECK-02 Always-loaded context is capped
 The root `AGENTS.md` is at most `agents_cap_bytes`. Each nested `AGENTS.md` is
@@ -44,7 +48,7 @@ unknown ID fails. An UNPROVEN marker on a cited item fails.
 Paths listed in `ignore` (default: testdata folders) are not part of the
 repo's description: templates and fixtures may contain an AGENTS.md or
 spec-like text without being checked. A repo that sets `ignore` replaces the
-default list.
+default list. An ignored file still exists: a doc may name it.
 
 ### B-LANE-01 Roles write only their lane
 Each commit names its role. pm writes the spec; architect writes plans and
@@ -178,9 +182,21 @@ When `AGENTS.md` already exists and does not mention `adn issue brief`,
 init asks to append the line telling an agent with an issue number to run it.
 When CLAUDE.md or GEMINI.md exists and does not mention `AGENTS.md`, init
 asks to add `@AGENTS.md` to it, since those tools skip `AGENTS.md` when their
-own file exists. `--yes` accepts every default. With no terminal and no
+own file exists; a CLAUDE.md or GEMINI.md that is a link to `AGENTS.md`
+already reads it and is left alone. `--yes` accepts every default. With no terminal and no
 `--yes`, nothing is changed and the line to add is printed. A second run adds
 nothing.
+
+### B-INIT-05 Init proposes the settings from the repo
+With a setting left out, init works it out from what the repo has and shows
+each with the evidence: the name from the repo's folder; the gate from a
+Taskfile check or test task, a Makefile check or test target, or the
+language (go.mod, package.json, Cargo.toml); code patterns from the source
+files present (or go.mod alone); test patterns from the test files and test
+folders present; and a docs folder whose every file is dated is ignored.
+It writes them only after a yes or `--yes`; with no terminal and no
+`--yes`, it writes nothing. A flag replaces that one setting. Where the repo
+shows nothing for a setting, init stops and names the flag to give.
 
 ### B-CTX-01 Context is the root plus what matches
 `adn context <paths>` lists the root `AGENTS.md`, nested `AGENTS.md` files

@@ -27,6 +27,7 @@ import (
 	"github.com/dvhthomas/andon/internal/evidence"
 	"github.com/dvhthomas/andon/internal/gate"
 	"github.com/dvhthomas/andon/internal/glob"
+	"github.com/dvhthomas/andon/internal/propose"
 	"github.com/dvhthomas/andon/internal/red"
 	"github.com/dvhthomas/andon/internal/scaffold"
 	"github.com/dvhthomas/andon/internal/secrets"
@@ -158,7 +159,10 @@ func cmdInit(args []string) error {
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected %q: every value goes with a flag; quote a gate command that has spaces, e.g. --gate 'go test ./...'", fs.Args())
 	}
-	o := scaffold.Options{Name: opts.name, Gate: opts.gate, Implementation: opts.impl, Tests: opts.test}
+	o, err := proposedSettings(opts)
+	if err != nil {
+		return err
+	}
 	yes := &opts.yes
 	// An existing repo adopts andon at its current commit; history
 	// before it is not judged.
@@ -214,6 +218,77 @@ Next:
 // where its instructions are.
 const briefLine = "If you were given an issue number, run `adn issue brief <N>` and follow it before anything else. `adn guide` explains the whole process."
 
+// proposedSettings fills each setting the person did not give with what the
+// repo shows, prints them with the evidence, and asks before going on. A
+// setting the repo gives no evidence for must be given as a flag.
+func proposedSettings(opts initOpts) (scaffold.Options, error) {
+	o := scaffold.Options{Name: opts.name, Gate: opts.gate, Implementation: opts.impl, Tests: opts.test}
+	listed, _ := gitOut(".", "ls-files", "--cached", "--others", "--exclude-standard")
+	var files []string
+	for f := range strings.Lines(listed) {
+		if f = strings.TrimSuffix(f, "\n"); f != "" {
+			files = append(files, f)
+		}
+	}
+	read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
+	p := propose.For(files, read, config.Defaults().Decisions)
+
+	type row struct{ key, value, why string }
+	var rows []row
+	proposed := false
+	fill := func(key string, given *[]string, s propose.Setting) {
+		if len(*given) > 0 {
+			rows = append(rows, row{key, strings.Join(*given, "  "), "given"})
+			return
+		}
+		*given = s.Values
+		if len(s.Values) > 0 {
+			proposed = true
+			rows = append(rows, row{key, strings.Join(s.Values, "  "), s.Why})
+		}
+	}
+	if o.Name == "" {
+		top, err := gitOut(".", "rev-parse", "--show-toplevel")
+		if err != nil {
+			top, _ = os.Getwd()
+		}
+		o.Name = filepath.Base(top)
+		proposed = true
+		rows = append(rows, row{"name", o.Name, "the repo's folder"})
+	} else {
+		rows = append(rows, row{"name", o.Name, "given"})
+	}
+	fill("gate", &o.Gate, p.Gate)
+	fill("implementation", &o.Implementation, p.Implementation)
+	fill("tests", &o.Tests, p.Tests)
+	o.Ignore = p.Ignore.Values
+	rows = append(rows, row{"ignore", strings.Join(p.Ignore.Values, "  "), p.Ignore.Why})
+
+	var missing []string
+	for _, m := range []struct {
+		flag string
+		vals []string
+	}{{"--gate", o.Gate}, {"--impl", o.Implementation}, {"--tests", o.Tests}} {
+		if len(m.vals) == 0 {
+			missing = append(missing, m.flag)
+		}
+	}
+	if len(missing) > 0 {
+		return o, fmt.Errorf("could not work out %s from this repo; give each as a flag (adn help init explains them)", strings.Join(missing, ", "))
+	}
+	if !proposed {
+		return o, nil
+	}
+	fmt.Println("Settings for andon.yaml, from what is in this repo (give a flag to change one):")
+	for _, r := range rows {
+		fmt.Printf("  %-15s %s\n  %-15s (%s)\n", r.key+":", r.value, "", r.why)
+	}
+	if !opts.yes && !askYes("Write these settings?") {
+		return o, errors.New("settings not accepted, nothing written: change them with flags, or pass --yes to accept them")
+	}
+	return o, nil
+}
+
 // offer is one change to a file the repo already had, which init proposes
 // and makes only with a yes.
 type offer struct {
@@ -233,23 +308,42 @@ func adoptionOffers(dir string) []offer {
 			path: "AGENTS.md", line: briefLine, how: "append this line",
 			question: "AGENTS.md exists. Append a line telling agents to run `adn issue brief <N>` when given an issue?",
 			apply: func() error {
-				return os.WriteFile(agents, []byte(strings.TrimRight(string(b), "\n")+"\n\n"+briefLine+"\n"), 0o644)
+				now, err := os.ReadFile(agents) // as it is now, not when offered
+				if err != nil {
+					return err
+				}
+				return os.WriteFile(agents, []byte(strings.TrimRight(string(now), "\n")+"\n\n"+briefLine+"\n"), 0o644)
 			},
 		})
 	}
 	for _, name := range []string{"CLAUDE.md", "GEMINI.md"} {
 		p := filepath.Join(dir, name)
+		if sameFile(p, agents) {
+			continue // a link to AGENTS.md: its tool already reads it
+		}
 		if b, err := os.ReadFile(p); err == nil && !strings.Contains(string(b), "AGENTS.md") {
 			out = append(out, offer{
 				path: name, line: "@AGENTS.md", how: "put this line first",
 				question: name + " exists, so its tool skips AGENTS.md. Add `@AGENTS.md` as its first line, so it reads AGENTS.md too?",
 				apply: func() error {
-					return os.WriteFile(p, append([]byte("@AGENTS.md\n"), b...), 0o644)
+					now, err := os.ReadFile(p) // as it is now, not when offered
+					if err != nil {
+						return err
+					}
+					return os.WriteFile(p, append([]byte("@AGENTS.md\n"), now...), 0o644)
 				},
 			})
 		}
 	}
 	return out
+}
+
+// sameFile reports whether a and b are one file, as when one is a link to
+// the other.
+func sameFile(a, b string) bool {
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(fa, fb)
 }
 
 // askYes asks a person at the terminal. With no terminal there is no one to
@@ -289,7 +383,7 @@ func cmdCheck() error {
 	if err != nil {
 		return err
 	}
-	return report("check", check.Run(os.DirFS("."), cfg))
+	return report("check", repoCheck(cfg))
 }
 
 func cmdSpec() error {
@@ -535,7 +629,7 @@ func cmdGate(args []string) error {
 	// The repo's own description is part of every gate: a doc that names a
 	// missing file fails the build like a failing test does. So is the
 	// secret scan, which no repo can turn off.
-	checkProblems := append(check.Run(os.DirFS("."), cfg), secretProblems(cfg)...)
+	checkProblems := append(repoCheck(cfg), secretProblems(cfg)...)
 	r, runErr := gate.Run(".", cfg.Gate)
 	if r.Tree == "" {
 		return runErr // never ran: dirty tree or not a repo
@@ -1485,6 +1579,25 @@ func printIssue(is tracker.Issue, full bool) {
 	for k, v := range is.Returns {
 		fmt.Printf("  returns %s: %d of %d\n", k, v, w.MaxReturns)
 	}
+}
+
+// repoCheck runs the doc checks on the current folder, asking git which
+// paths the repo ignores.
+func repoCheck(cfg config.Config) []check.Problem {
+	return check.RunWith(os.DirFS("."), cfg, gitIgnored)
+}
+
+// gitIgnored returns the paths, of those given, that the repo's .gitignore
+// files cover, whether or not they exist. Outside a git repo it returns none.
+func gitIgnored(paths []string) map[string]bool {
+	cmd := exec.Command("git", "check-ignore", "--no-index", "--stdin")
+	cmd.Stdin = strings.NewReader(strings.Join(paths, "\n") + "\n")
+	out, _ := cmd.Output() // exit status 1 means none is ignored
+	ignored := map[string]bool{}
+	for line := range strings.Lines(string(out)) {
+		ignored[strings.TrimSuffix(line, "\n")] = true
+	}
+	return ignored
 }
 
 func gitOut(dir string, args ...string) (string, error) {

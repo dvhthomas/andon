@@ -157,6 +157,24 @@ func TestSpecLikeTextInsideTestDataIsNotACitation(t *testing.T) {
 }
 
 // spec: B-CHECK-01
+func TestOnlyTextThatNamesThisRepoIsAPathClaim(t *testing.T) {
+	fsys := healthy()
+	notPaths := "Uses `net/http`, `modernc.org/sqlite`, `github.com/x/y/v2`, `text/plain`, `linux/amd64`, `if/else`, `lib/editor/*.ts`, `_test.go`, `.go`, `*_test.go` and `handler.go`.\n"
+	claims := "Moved: `web/gone.go`, `docs/missing.md`, `./scratch/x.go`, `vanished.go`, `.linter.yml`.\n"
+	fsys["docs/ops/run.md"] = &fstest.MapFile{Data: []byte(notPaths + claims)}
+	got := problems(t, fsys)
+	want := []string{"web/gone.go", "docs/missing.md", "./scratch/x.go", "vanished.go", ".linter.yml"}
+	if len(got) != len(want) {
+		t.Fatalf("want exactly %d problems, for %v; got %d:\n%s", len(want), want, len(got), strings.Join(got, "\n"))
+	}
+	for i, w := range want {
+		if !strings.Contains(got[i], "`"+w+"` does not exist") {
+			t.Errorf("problem %d: want %s, got %s", i, w, got[i])
+		}
+	}
+}
+
+// spec: B-CHECK-01
 func TestPlaceholdersInAngleBracketsAreNotReferences(t *testing.T) {
 	fsys := healthy()
 	fsys["docs/ops/how.md"] = &fstest.MapFile{Data: []byte("Write `docs/adr/<date>-<slug>.md` and `specs/<feature>/plan.md`.\n")}
@@ -173,6 +191,19 @@ func TestIgnoredPathsAreNotPartOfTheRepoDescription(t *testing.T) {
 	c.Ignore = []string{"tmpl/**"}
 	if got := Run(fsys, c); len(got) != 0 {
 		t.Fatalf("ignored template was checked: %v", got)
+	}
+}
+
+// spec: B-CHECK-05
+func TestAFileInAnIgnoredFolderStillExists(t *testing.T) {
+	fsys := healthy()
+	fsys["docs/plans/2026-01-01-plan.md"] = &fstest.MapFile{Data: []byte("names `gone/old.go`, which was true then\n")}
+	fsys["docs/ops/run.md"] = &fstest.MapFile{Data: []byte("The plan is `docs/plans/2026-01-01-plan.md`; `docs/plans/missing.md` is not.\n")}
+	c := cfg()
+	c.Ignore = []string{"docs/plans/**"}
+	got := Run(fsys, c)
+	if len(got) != 1 || !strings.Contains(got[0].String(), "docs/plans/missing.md") {
+		t.Fatalf("ignoring a folder skips checking its docs, not the files in it: want one problem, for the missing plan, got %v", got)
 	}
 }
 
@@ -218,5 +249,31 @@ func TestDecisionsAreDatedAndNameWhatReplacedThem(t *testing.T) {
 			fsys[tc.file] = tc.data
 			expectOne(t, fsys, tc.want)
 		})
+	}
+}
+
+// spec: B-CHECK-01
+func TestAPathTheRepoIgnoresIsMadeNotMissing(t *testing.T) {
+	fsys := healthy()
+	fsys["docs/ops/run.md"] = &fstest.MapFile{Data: []byte("Build to `web/build/`; data lives in `./data/app.db`; `web/gone.go` moved.\n")}
+	var asked []string
+	ignoredByGit := func(paths []string) map[string]bool {
+		asked = append(asked, paths...)
+		out := map[string]bool{}
+		for _, p := range paths {
+			if strings.HasPrefix(p, "web/build/") || strings.HasPrefix(p, "data/") {
+				out[p] = true
+			}
+		}
+		return out
+	}
+	got := RunWith(fsys, cfg(), ignoredByGit)
+	if len(got) != 1 || !strings.Contains(got[0].String(), "`web/gone.go` does not exist") {
+		t.Fatalf("want one problem, for the moved source file; got %v", got)
+	}
+	for _, p := range asked {
+		if strings.HasPrefix(p, "SPEC") || strings.HasPrefix(p, "web/handler") {
+			t.Errorf("asked about %s, which exists; only missing paths should be asked about", p)
+		}
 	}
 }

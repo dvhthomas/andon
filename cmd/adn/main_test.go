@@ -64,7 +64,7 @@ func TestTheGateRunsTheRepoCheckFirst(t *testing.T) {
 	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go"}); err != nil {
 		t.Fatal(err)
 	}
-	mustWrite(t, "docs/ops/run.md", "See `missing/file.go`.\n")
+	mustWrite(t, "docs/ops/run.md", "See `docs/missing/file.go`.\n")
 	mustGit(t, ".", "add", "-A")
 	mustGit(t, ".", "commit", "-q", "--no-verify", "-m", "c")
 	err := cmdGate(nil)
@@ -372,6 +372,29 @@ func TestAdoptingARepoAsksBeforeChangingItsInstructionFiles(t *testing.T) {
 	claude, _ := os.ReadFile("CLAUDE.md")
 	if !strings.HasPrefix(string(claude), "@AGENTS.md\n") || strings.Count(string(claude), "@AGENTS.md") != 1 {
 		t.Errorf("CLAUDE.md should import AGENTS.md once, first:\n%s", claude)
+	}
+}
+
+// spec: B-INIT-03
+func TestAToolFileThatLinksToAGENTSIsLeftAlone(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	chdir(t, dir)
+	mustWrite(t, "AGENTS.md", "# mine\n")
+	if err := os.Symlink("AGENTS.md", "CLAUDE.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go", "--yes"}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat("CLAUDE.md"); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("CLAUDE.md is no longer a link to AGENTS.md")
+	}
+	agents, _ := os.ReadFile("AGENTS.md")
+	// Claude Code already reads AGENTS.md through the link: no import, and
+	// the brief line init appended is still there.
+	if strings.Contains(string(agents), "@AGENTS.md") || !strings.Contains(string(agents), "adn issue brief") || !strings.HasPrefix(string(agents), "# mine\n") {
+		t.Fatalf("AGENTS.md, read through the link, was changed wrongly:\n%s", agents)
 	}
 }
 

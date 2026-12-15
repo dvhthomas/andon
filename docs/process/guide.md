@@ -356,8 +356,8 @@ that leaves out `roles` or `workflow` gets the built-in ones, and the role
 instructions built into andon.
 
 A repo set up before `andon.yaml` existed has an andon.json instead,
-which still works. To move it over, run `adn init` again with the same
-`--name`, `--gate`, `--impl` and `--tests`: it writes `andon.yaml` and the
+which still works. To move it over, run `adn init` again, giving the same
+settings as flags (`--name`, `--gate`, `--impl` and `--tests`): it writes `andon.yaml` and the
 role files and leaves every existing file alone. Until andon.json is gone andon
 refuses to run, so no setting in it is silently ignored: copy any you still
 need into `andon.yaml`, then delete andon.json.

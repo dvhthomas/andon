@@ -23,8 +23,9 @@ type Options struct {
 	Gate           []string
 	Implementation []string
 	Tests          []string
-	AdoptedAt      string // the commit an existing repo adopts andon at
-	Main           string // the branch work merges into, when it is not "main"
+	Ignore         []string // when empty, the default
+	AdoptedAt      string   // the commit an existing repo adopts andon at
+	Main           string   // the branch work merges into, when it is not "main"
 }
 
 // Init writes the scaffold into dir. It returns the files written and the
@@ -34,6 +35,9 @@ func Init(dir string, o Options) (written, skipped []string, err error) {
 	cfg.Name, cfg.Gate, cfg.Implementation, cfg.Tests, cfg.AdoptedAt = o.Name, o.Gate, o.Implementation, o.Tests, o.AdoptedAt
 	if o.Main != "" {
 		cfg.Main = o.Main
+	}
+	if len(o.Ignore) > 0 {
+		cfg.Ignore = o.Ignore
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, nil, err

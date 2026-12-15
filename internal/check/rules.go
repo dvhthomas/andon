@@ -55,8 +55,13 @@ var (
 // It is how a doc that drifts from the code gets caught: rename a file and
 // every doc that mentions the old name fails. Routes (`/api/x`), URLs and
 // fenced code blocks are skipped. A glob must match at least one file.
-func References(fsys fs.FS, cfg config.Config, files []string) []Problem {
-	var out []Problem
+func References(fsys fs.FS, cfg config.Config, files []string, ignored Ignored) []Problem {
+	// files are the docs to check: ignored folders are left out of it. A
+	// reference may still name a file in an ignored folder, so whether it
+	// exists is judged against every file.
+	all := listFiles(fsys)
+	top := topLevel(all)
+	var missing []unresolved
 	for _, doc := range matching(files, cfg.Docs) {
 		inFence := false
 		for i, line := range strings.Split(read(fsys, doc), "\n") {
@@ -69,13 +74,50 @@ func References(fsys fs.FS, cfg config.Config, files []string) []Problem {
 			}
 			for _, m := range codeSpan.FindAllStringSubmatch(line, -1) {
 				ref := m[1]
-				if !pathLike.MatchString(ref) || strings.HasPrefix(ref, "/") || strings.Contains(ref, "://") {
+				if !pathLike.MatchString(ref) || strings.HasPrefix(ref, "/") || strings.Contains(ref, "://") || !claimsAPath(ref, top) {
 					continue
 				}
-				if !resolves(files, ref, path.Dir(doc)) {
-					out = append(out, Problem{"references", fmt.Sprintf("%s:%d", doc, i+1), fmt.Sprintf("`%s` does not exist", ref)})
+				if !resolves(all, ref, path.Dir(doc)) {
+					missing = append(missing, unresolved{doc, i + 1, ref})
 				}
 			}
+		}
+	}
+	return withoutIgnored(missing, ignored)
+}
+
+// unresolved is a reference to a path that no file in the repo has.
+type unresolved struct {
+	doc  string
+	line int
+	ref  string
+}
+
+// withoutIgnored reports each unresolved reference unless the repo ignores
+// the path it names, read from the repo root or from the doc's folder.
+func withoutIgnored(missing []unresolved, ignored Ignored) []Problem {
+	candidates := func(u unresolved) []string {
+		var out []string
+		for _, base := range []string{"", path.Dir(u.doc)} {
+			p := path.Clean(path.Join(base, u.ref))
+			// A folder-only pattern such as build/ matches only a path that
+			// says it is a folder.
+			out = append(out, p, p+"/")
+		}
+		return out
+	}
+	skip := map[string]bool{}
+	if ignored != nil && len(missing) > 0 {
+		var ask []string
+		for _, u := range missing {
+			ask = append(ask, candidates(u)...)
+		}
+		skip = ignored(ask)
+	}
+	var out []Problem
+	for _, u := range missing {
+		if !slices.ContainsFunc(candidates(u), func(p string) bool { return skip[p] }) {
+			out = append(out, Problem{"references", fmt.Sprintf("%s:%d", u.doc, u.line), fmt.Sprintf("`%s` does not exist", u.ref)})
 		}
 	}
 	return out
@@ -94,7 +136,46 @@ func resolves(files []string, ref, docDir string) bool {
 			return true
 		}
 	}
+	// A bare name, such as `handler.go` or `*_test.go`, is found when any file
+	// in the repo has that name. One starting with . or _ may be a suffix
+	// (`.test.ts`, `_test.go`), found when a file name ends with it.
+	if !strings.Contains(ref, "/") {
+		suffix := strings.HasPrefix(ref, ".") || strings.HasPrefix(ref, "_")
+		for _, f := range files {
+			base := path.Base(f)
+			if ok, _ := path.Match(ref, base); ok || suffix && strings.HasSuffix(base, ref) {
+				return true
+			}
+		}
+	}
 	return false
+}
+
+// claimsAPath says whether text in `code` claims to be a file of this repo.
+// Backticks also hold import paths (`net/http`), MIME types, platforms and
+// patterns relative to some folder, none of them claims about the repo. So
+// a path with a slash is a claim when it starts with ./ or ../, or its first
+// part is a top-level file or folder of the repo; a bare name is always a
+// claim, resolved anywhere in the repo.
+func claimsAPath(ref string, top map[string]bool) bool {
+	if strings.HasPrefix(ref, "./") || strings.HasPrefix(ref, "../") {
+		return true
+	}
+	first, _, nested := strings.Cut(ref, "/")
+	if !nested {
+		return true
+	}
+	return top[first] || strings.ContainsAny(first, "*?")
+}
+
+// topLevel is the set of files and folders at the root of the repo.
+func topLevel(files []string) map[string]bool {
+	top := map[string]bool{}
+	for _, f := range files {
+		first, _, _ := strings.Cut(f, "/")
+		top[first] = true
+	}
+	return top
 }
 
 // Notes checks knowledge notes. The frontmatter is the interface: a reader
