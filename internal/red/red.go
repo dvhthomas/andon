@@ -93,12 +93,15 @@ func Run(dir, base string, testFiles []string, cmds []string) (Result, error) {
 func Verdict(r Result, failurePattern string) (bool, string) {
 	switch {
 	case len(r.TestFiles) == 0:
-		return false, "the branch changes no test files, so nothing shows a test failing before the code; add the test that fails without the change (a person can waive this from needs-person)"
+		return false, "the branch changes no code, so nothing shows a test failing before the code (a person can waive this from needs-person)"
 	case !r.Failed:
-		return false, fmt.Sprintf("the branch's tests (%s) pass without its code changes, so they do not prove the change; add a test that fails on %.10s", strings.Join(r.TestFiles, ", "), r.Base)
+		return false, fmt.Sprintf("the branch's tests (%s) pass without its code changes, so they do not prove the change. The tests are the files of the branch's first commit that changes code, and of the tester's commits: commit the failing tests on their own, before the code, and make sure they fail on %.10s", strings.Join(r.TestFiles, ", "), r.Base)
+	}
+	if failurePattern == "" {
+		return true, fmt.Sprintf("red: without the code change the tests exit with a failure on %.10s", r.Base)
 	}
 	n := 0
-	if re, err := regexp.Compile(failurePattern); err == nil && failurePattern != "" {
+	if re, err := regexp.Compile(failurePattern); err == nil {
 		n = len(re.FindAllStringIndex(r.Output, -1))
 	}
 	if n == 0 {

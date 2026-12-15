@@ -52,8 +52,9 @@ default list. An ignored file still exists: a doc may name it.
 
 ### B-LANE-01 Roles write only their lane
 Each commit names its role. pm writes the spec; architect writes plans and
-decisions; developer writes code but not the spec; tester writes tests and bug
-folders; reviewer writes only lessons. No agent role writes `andon.yaml` or
+decisions; developer writes code but not the spec; tester writes anything but
+the spec (its tests, fixtures and bug folders: no file name says which code is
+a test); reviewer writes only lessons. No agent role writes `andon.yaml` or
 the git hooks. A person writes anything.
 
 
@@ -62,12 +63,12 @@ The commit hook takes `Role:` from the message's trailer block, the last
 paragraph, as git and the branch rules do. A `Role:` line above a blank line
 and another trailer is not a trailer, and the commit is refused.
 ### B-BRANCH-01 Code changes come with a spec decision
-A branch that changes implementation changes the standing spec or a feature
+A branch that changes code (B-CODE-01) changes the standing spec or a feature
 spec, or carries `Spec: none — <reason of three or more words>`. Checked for
 the branch as a whole.
 
 ### B-BRANCH-02 Code changes declare what they taught
-A branch that changes code or tests carries `Compound: <path>` naming a record
+A branch that changes code (B-CODE-01) carries `Compound: <path>` naming a record
 the branch added or changed, or `Compound: none — <reason>`. Docs-only branches
 are exempt.
 
@@ -108,18 +109,27 @@ reason, and from there to any state. No agent role can.
 Filing an issue or a spin-off whose title shares most of its words with an
 open issue in the same repo names that issue. It warns; the filer decides.
 
+### B-CODE-01 Code is everything but docs and andon's settings
+What counts as code does not depend on language or file names: every file
+except Markdown, andon's own settings (`andon.yaml`, `andon/`, `.githooks/`)
+and paths in `ignore`. Spec citations are read from code. An `andon.yaml`
+that still lists `implementation` or `tests` patterns loads; they are unused.
+
 ### B-RED-01 Tests fail without the code before building ends
 building → verifying and reviewing → merge-ready are refused unless the
-branch's changed test files, laid over the merge-base with main, fail the
-repo's `red` commands (default: the gate) there. A branch with no changed test
-files is refused. The red run's output goes to the evidence store and into the
+branch's tests, laid over the merge-base with main, make the repo's `red`
+commands (default: the gate) exit with a failure there. The tests are the code
+files of the branch's first commit that changes code, which holds the failing
+tests on their own, and of every tester commit; a first code commit that also
+holds the fix passes without it and is refused. A branch that changes no code
+is refused. The red run's output goes to the evidence store and into the
 issue's history. Only a person, from needs-person, can move past it.
 
 ### B-RED-02 A red run with no failing-test line is labelled unconfirmed
-A red run where no output line matches `failure_line` still counts, but its
-record says it is unconfirmed: it may be code that does not build without
-the change, or a test runner whose failures `failure_line` does not match,
-and the message says to set `failure_line`.
+The exit status alone decides a red run. When the repo sets the optional
+`failure_line` and no output line matches it, the run still counts, but its
+record says it is unconfirmed: it may be code that does not build without the
+change.
 
 ### B-SEC-01 Credentials are never committed
 The gate scans every tracked file outside `ignore` for credentials (private
@@ -191,12 +201,12 @@ nothing.
 With a setting left out, init works it out from what the repo has and shows
 each with the evidence: the name from the repo's folder; the gate from a
 Taskfile check or test task, a Makefile check or test target, or the
-language (go.mod, package.json, Cargo.toml); code patterns from the source
-files present (or go.mod alone); test patterns from the test files and test
-folders present; and a docs folder whose every file is dated is ignored.
+language (go.mod, package.json, Cargo.toml); the red command from a test task
+or target beside a check gate; and a docs folder whose every file is dated is
+ignored.
 It writes them only after a yes or `--yes`; with no terminal and no
 `--yes`, it writes nothing. A flag replaces that one setting. Where the repo
-shows nothing for a setting, init stops and names the flag to give.
+shows no gate, init stops and asks for `--gate`.
 
 ### B-CTX-01 Context is the root plus what matches
 `adn context <paths>` lists the root `AGENTS.md`, nested `AGENTS.md` files
@@ -337,8 +347,10 @@ no update is lost, and two identical moves serialize (the second is refused).
 
 ### I-LOOP-01 No endless loops
 Every repetition ends on evidence or at a safety exit to a person: a rework
-edge used more than twice, a build pass beyond five, or a pass with failures
-that has no fewer than the pass before it. The pass count starts again each
+edge used more than twice, a build pass beyond five, or, when the repo sets
+`failure_line` so failing tests are counted, a pass with failures that has no
+fewer than the pass before it. Without it a failing pass counts as one
+failure plus each check problem. The pass count starts again each
 time the issue enters building, including when the person sends it back.
 Only a person moves an issue out of `needs-person`, and gives a reason.
 

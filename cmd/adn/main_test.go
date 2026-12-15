@@ -61,7 +61,7 @@ func TestTheGateRunsTheRepoCheckFirst(t *testing.T) {
 		}
 	}
 	chdir(t, dir)
-	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go"}); err != nil {
+	if err := cmdInit([]string{"--name", "x", "--gate", "true"}); err != nil {
 		t.Fatal(err)
 	}
 	mustWrite(t, "docs/ops/run.md", "See `docs/missing/file.go`.\n")
@@ -83,7 +83,7 @@ func labRepo(t *testing.T) {
 		}
 	}
 	chdir(t, dir)
-	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go"}); err != nil {
+	if err := cmdInit([]string{"--name", "x", "--gate", "true"}); err != nil {
 		t.Fatal(err)
 	}
 	commit(t, map[string]string{"impl.go": "package x\n"})
@@ -114,19 +114,44 @@ func TestTheGateRefusesATreeHoldingACredential(t *testing.T) {
 
 // spec: B-RED-01
 func TestLeavingBuildingNeedsTestsThatFailWithoutTheCode(t *testing.T) {
+	// The test is a shell script, not Go: what makes it the test is that the
+	// tester committed it, and what makes it red is its exit status.
+	const check = "test/fixed.sh"
 	for _, tc := range []struct {
-		name, red string
-		wantOK    bool
+		name, red       string
+		tester, builder map[string]string
+		refusal         string // "" when the move is allowed
 	}{
-		{"tests that fail on the base", `grep -q fixed impl.go`, true},
-		{"tests that pass on the base too", `true`, false},
+		{"tests that fail on the base", "sh " + check,
+			map[string]string{check: "grep -q fixed impl.go\n"},
+			map[string]string{"impl.go": "package x\n\n// fixed\n"}, ""},
+		{"tests that pass on the base too", "true",
+			map[string]string{check: "true\n"},
+			map[string]string{"impl.go": "package x\n\n// fixed\n"}, "pass without"},
+		{"a tester who also wrote the code", "sh " + check,
+			map[string]string{check: "grep -q fixed impl.go\n", "impl.go": "package x\n\n// fixed\n"},
+			map[string]string{"impl.go": "package x\n\n// fixed, tidied\n"}, "pass without"},
+		{"a developer's failing tests, committed before the code", "sh " + check,
+			nil, nil, ""},
+		{"a developer's tests committed with the code", "sh " + check,
+			nil,
+			map[string]string{check: "grep -q fixed impl.go\n", "impl.go": "package x\n\n// fixed\n"}, "commit the failing tests on their own"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			labRepo(t)
 			cfg, _ := os.ReadFile(config.FileName)
 			commit(t, map[string]string{config.FileName: string(cfg) + "\nred: [" + strconv.Quote(tc.red) + "]\n"})
 			mustGit(t, ".", "checkout", "-q", "-b", "feat")
-			commit(t, map[string]string{"x_test.go": "package x\n", "impl.go": "package x\n\n// fixed\n"})
+			switch {
+			case tc.tester != nil:
+				commitAs(t, "tester", tc.tester)
+				commitAs(t, "developer", tc.builder)
+			case tc.builder == nil: // test first, then the code, both by the developer
+				commitAs(t, "developer", map[string]string{check: "grep -q fixed impl.go\n"})
+				commitAs(t, "developer", map[string]string{"impl.go": "package x\n\n// fixed\n"})
+			default:
+				commitAs(t, "developer", tc.builder)
+			}
 
 			t.Setenv("ANDON_TRACKER", t.TempDir())
 			t.Setenv("ANDON_EVIDENCE", t.TempDir())
@@ -139,13 +164,13 @@ func TestLeavingBuildingNeedsTestsThatFailWithoutTheCode(t *testing.T) {
 				t.Fatal(err)
 			}
 			err = issueMove(s, []string{id, "verifying", "--as", "developer", "--evidence", ev})
-			if tc.wantOK && err != nil {
+			if tc.refusal == "" && err != nil {
 				t.Fatalf("refused: %v", err)
 			}
-			if !tc.wantOK && (err == nil || !strings.Contains(err.Error(), "red check")) {
-				t.Fatalf("want a red-check refusal, got %v", err)
+			if tc.refusal != "" && (err == nil || !strings.Contains(err.Error(), "red check") || !strings.Contains(err.Error(), tc.refusal)) {
+				t.Fatalf("want a red-check refusal saying %q, got %v", tc.refusal, err)
 			}
-			if got, _ := s.Get(is.ID); tc.wantOK && got.History[len(got.History)-2].Actor != "andon" {
+			if got, _ := s.Get(is.ID); tc.refusal == "" && got.History[len(got.History)-2].Actor != "andon" {
 				t.Errorf("the red proof is not in the history: %+v", got.History)
 			}
 		})
@@ -208,7 +233,7 @@ func withDesigner(t *testing.T, settings string) string {
 func initSettings(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	if _, _, err := scaffold.Init(dir, scaffold.Options{Name: "x", Gate: []string{"true"}, Implementation: []string{"*.go"}, Tests: []string{"*_test.go"}}); err != nil {
+	if _, _, err := scaffold.Init(dir, scaffold.Options{Name: "x", Gate: []string{"true"}}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, config.FileName))
@@ -346,7 +371,7 @@ func TestAdoptingARepoAsksBeforeChangingItsInstructionFiles(t *testing.T) {
 	chdir(t, dir)
 	mustWrite(t, "AGENTS.md", "# mine\n")
 	mustWrite(t, "CLAUDE.md", "# claude rules\n")
-	args := []string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go"}
+	args := []string{"--name", "x", "--gate", "true"}
 
 	defer func(p string) { ttyPath = p }(ttyPath)
 	ttyPath = filepath.Join(dir, "no-terminal")
@@ -384,7 +409,7 @@ func TestAToolFileThatLinksToAGENTSIsLeftAlone(t *testing.T) {
 	if err := os.Symlink("AGENTS.md", "CLAUDE.md"); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go", "--yes"}); err != nil {
+	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--yes"}); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Lstat("CLAUDE.md"); err != nil || fi.Mode()&os.ModeSymlink == 0 {
@@ -419,7 +444,7 @@ func TestInitRecordsTheBranchTheRepoIsOn(t *testing.T) {
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q", "-b", "master")
 	chdir(t, dir)
-	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--impl", "*.go", "--tests", "*_test.go", "--yes"}); err != nil {
+	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--yes"}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(".")

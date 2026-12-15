@@ -61,11 +61,6 @@ func settings(cfg config.Config) []byte {
 	for _, c := range cfg.Gate {
 		line("  - %s", q(c))
 	}
-	line("")
-	line("# Patterns for the product's code, and for its tests. Tests win where both")
-	line("# match. The red check uses these to tell tests from the code they test.")
-	line("implementation: %s", list(cfg.Implementation))
-	line("tests: %s", list(cfg.Tests))
 	if cfg.Main != "" && cfg.Main != "main" {
 		line("")
 		line("# The branch finished work is merged into.")
@@ -78,18 +73,30 @@ func settings(cfg config.Config) []byte {
 		line("adopted_at: %s", q(cfg.AdoptedAt))
 	}
 	line("")
-	line("# How andon spots one failing test in the gate's output: a regular")
-	line("# expression (Go syntax) matching the line a failing test prints. Gate passes")
-	line("# count these lines to tell progress from going round in circles, and the red")
-	line("# check uses them to tell a failing test from code that does not build. The")
-	line("# default fits Go. For another test runner, set the line it prints, e.g.")
-	line("# \"(?m)^not ok \" for TAP, or \"(?m)^FAILED \" for pytest.")
-	line("failure_line: %s", q(cfg.FailureLine))
+	line("# The commands the red check runs. On a branch, the tests are whatever the")
+	line("# tester committed, in any language; the red check lays them over the code")
+	line("# from before the change and runs these, which must exit with a failure.")
+	line("# Leave it out to use the gate; set it when the gate does more than run")
+	line("# tests (lint, format), so a lint failure is not taken for a failing test.")
+	if len(cfg.Red) > 0 {
+		line("red:")
+		for _, c := range cfg.Red {
+			line("  - %s", q(c))
+		}
+	} else {
+		line("# red: [\"go test ./...\"]")
+	}
 	line("")
-	line("# The commands the red check runs to show the branch's tests fail without")
-	line("# its code. Leave it out to use the gate; set it when the gate is slow or")
-	line("# does more than run tests, e.g. red: [\"go test ./...\"].")
-	line("# red: []")
+	line("# Optional: a regular expression (Go syntax) matching the line one failing")
+	line("# test prints, such as \"(?m)^--- FAIL\" for Go or \"(?m)^not ok \" for TAP.")
+	line("# With it, a failing gate pass counts its failing tests and the build stops")
+	line("# early when the count stops falling. Without it, a failing pass counts as")
+	line("# one failure and only the pass cap stops the build.")
+	if cfg.FailureLine != "" {
+		line("failure_line: %s", q(cfg.FailureLine))
+	} else {
+		line("# failure_line: \"\"")
+	}
 	line("")
 	line("# The standing spec: what the product must do today, one item per heading.")
 	line("spec: %s", q(cfg.Spec))

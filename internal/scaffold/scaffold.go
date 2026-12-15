@@ -19,20 +19,19 @@ var templates embed.FS
 
 // Options are what only the repo's owner knows.
 type Options struct {
-	Name           string
-	Gate           []string
-	Implementation []string
-	Tests          []string
-	Ignore         []string // when empty, the default
-	AdoptedAt      string   // the commit an existing repo adopts andon at
-	Main           string   // the branch work merges into, when it is not "main"
+	Name      string
+	Gate      []string
+	Red       []string // when empty, the red check runs the gate
+	Ignore    []string // when empty, the default
+	AdoptedAt string   // the commit an existing repo adopts andon at
+	Main      string   // the branch work merges into, when it is not "main"
 }
 
 // Init writes the scaffold into dir. It returns the files written and the
 // files left alone because they existed.
 func Init(dir string, o Options) (written, skipped []string, err error) {
 	cfg := config.Defaults()
-	cfg.Name, cfg.Gate, cfg.Implementation, cfg.Tests, cfg.AdoptedAt = o.Name, o.Gate, o.Implementation, o.Tests, o.AdoptedAt
+	cfg.Name, cfg.Gate, cfg.Red, cfg.AdoptedAt = o.Name, o.Gate, o.Red, o.AdoptedAt
 	if o.Main != "" {
 		cfg.Main = o.Main
 	}

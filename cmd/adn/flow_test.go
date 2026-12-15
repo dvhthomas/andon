@@ -179,7 +179,7 @@ func TestVerifyRunsTheGateOnlyOnABranchThatKeepsTheRules(t *testing.T) {
 	if err == nil {
 		t.Fatalf("verify passed a branch with no spec decision or Compound line:\n%s", out)
 	}
-	for _, want := range []string{"changes implementation but no spec", "no `Compound:` trailer"} {
+	for _, want := range []string{"changes code but no spec", "no `Compound:` trailer"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("verify output lacks %q:\n%s", want, out)
 		}
@@ -371,24 +371,24 @@ func TestInitProposesTheSettingsAndWritesThemOnlyWithAYes(t *testing.T) {
 	if _, err := os.Stat("andon.yaml"); err == nil {
 		t.Fatal("wrote andon.yaml without a yes")
 	}
-	for _, want := range []string{"task check", "Taskfile.yml has a check task", "**/*_test.go", "shop"} {
+	for _, want := range []string{"task check", "Taskfile.yml has a check task", "shop"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the proposal shown should include %q:\n%s", want, out)
 		}
 	}
 
-	if err := cmdInit([]string{"--yes", "--tests", "*_test.go"}); err != nil {
+	if err := cmdInit([]string{"--yes", "--red", "go test ./..."}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Name != "shop" || !slices.Equal(cfg.Gate, []string{"task check"}) || !slices.Equal(cfg.Implementation, []string{"**/*.go"}) {
-		t.Errorf("proposed settings not written: name %q gate %q impl %q", cfg.Name, cfg.Gate, cfg.Implementation)
+	if cfg.Name != "shop" || !slices.Equal(cfg.Gate, []string{"task check"}) {
+		t.Errorf("proposed settings not written: name %q gate %q", cfg.Name, cfg.Gate)
 	}
-	if !slices.Equal(cfg.Tests, []string{"*_test.go"}) {
-		t.Errorf("a flag should replace the proposal: tests %q", cfg.Tests)
+	if !slices.Equal(cfg.Red, []string{"go test ./..."}) {
+		t.Errorf("a flag should replace the proposal: red %q", cfg.Red)
 	}
 }
 
@@ -399,7 +399,7 @@ func TestInitSaysWhatItCouldNotWorkOut(t *testing.T) {
 	chdir(t, dir)
 	mustWrite(t, "notes.txt", "hi\n")
 	err := cmdInit([]string{"--yes"})
-	if err == nil || !strings.Contains(err.Error(), "--gate") || !strings.Contains(err.Error(), "--impl") {
-		t.Fatalf("want a refusal naming the flags to give; got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "--gate") {
+		t.Fatalf("want a refusal naming the flag to give; got %v", err)
 	}
 }

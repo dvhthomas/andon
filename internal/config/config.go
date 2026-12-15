@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
@@ -34,12 +35,11 @@ type Config struct {
 	Name string `yaml:"name"`
 	// Gate is the list of commands that must all pass. Run once per tree.
 	Gate []string `yaml:"gate"`
-	// Implementation paths are the product's code: the red check lays the
-	// tests over the code's starting point, and the branch rules ask a code
-	// change for a spec decision.
-	Implementation []string `yaml:"implementation"`
-	// Tests cite spec IDs; a path matching both lists is a test.
-	Tests []string `yaml:"tests"`
+	// Implementation and Tests are no longer used: what is code is every file
+	// that is not Markdown, andon's settings or ignored, and the tests are
+	// what the tester committed. They are read so an older andon.yaml loads.
+	Implementation []string `yaml:"implementation,omitempty"`
+	Tests          []string `yaml:"tests,omitempty"`
 	// Spec is the standing spec: what the product must do today.
 	Spec string `yaml:"spec"`
 	// Docs are scanned for references that must resolve.
@@ -59,9 +59,11 @@ type Config struct {
 	// AdoptedAt is the commit the repo adopted andon at. History up to
 	// it is not judged by the branch rules.
 	AdoptedAt string `yaml:"adopted_at,omitempty"`
-	// FailureLine matches one failing case in gate output; build passes
-	// count these to tell progress from churn.
-	FailureLine string `yaml:"failure_line"`
+	// FailureLine, when set, matches one failing case in gate output, so
+	// build passes count failing cases and stop early when the count does
+	// not fall. Unset, a failing pass counts its failing command and check
+	// problems, and only the pass cap stops a build.
+	FailureLine string `yaml:"failure_line,omitempty"`
 	// Red runs the tests when andon checks that a branch's tests fail
 	// without its code. Default: the gate.
 	Red []string `yaml:"red,omitempty"`
@@ -123,7 +125,6 @@ func Defaults() Config {
 		NestedAgentsMax:      5,
 		Ignore:               []string{"**/testdata/**"},
 		Main:                 "main",
-		FailureLine:          `(?m)^\s+\S+_test\.go:\d+:|^--- FAIL|^FAIL\s`,
 	}
 }
 
@@ -184,10 +185,6 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%s: name is required", FileName)
 	case len(c.Gate) == 0:
 		return fmt.Errorf("%s: gate needs at least one command", FileName)
-	case len(c.Implementation) == 0:
-		return fmt.Errorf("%s: implementation paths are required (the red check and the branch rules use them to tell code from tests)", FileName)
-	case len(c.Tests) == 0:
-		return fmt.Errorf("%s: test paths are required", FileName)
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Roles)) { // sorted, so the same problem is named every run
 		r := c.Roles[name]
@@ -203,24 +200,32 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// SettingsPaths are andon's own files in a repo: its settings, the role
+// instructions and the git hooks. They belong to the person.
+var SettingsPaths = []string{FileName, LegacyFileName, "andon/**", ".githooks/**"}
+
 // Kind classifies a repo path.
 type Kind int
 
-// The kinds of path, from the implementation and tests patterns.
+// The kinds of path.
 const (
-	Other          Kind = iota // neither code nor a test: docs, settings, data
-	Test                       // matches a tests pattern
-	Implementation             // matches an implementation pattern and no tests pattern
+	Other Kind = iota // a doc (Markdown), andon's settings, or an ignored path
+	Code              // everything else: source, tests, scripts, build files
 )
 
-// KindOf classifies path. Tests win over implementation, so `*.go` and
-// `*_test.go` can both be listed.
+func (k Kind) String() string {
+	if k == Code {
+		return "code"
+	}
+	return "other"
+}
+
+// KindOf classifies path. Which code is a test is not decided by its name:
+// on a branch, the tests are what the tester committed.
 func (c Config) KindOf(path string) Kind {
 	switch {
-	case glob.Any(c.Tests, path):
-		return Test
-	case glob.Any(c.Implementation, path):
-		return Implementation
+	case strings.HasSuffix(path, ".md"), glob.Any(SettingsPaths, path), glob.Any(c.Ignore, path):
+		return Other
 	}
-	return Other
+	return Code
 }

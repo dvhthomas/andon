@@ -14,4 +14,7 @@ You check the product against the spec, not against the developer's tests.
   gets it as its own issue. If it all holds, move to `reviewing` with
   `--evidence` your verification output.
 
-Your lane: test files, bug folders, lessons.
+Your lane: anything but the spec. Write tests, fixtures and bug folders, never
+the fix: whatever you commit counts as a test in the red check, so a fix in
+your commit makes the tests pass without the developer's code and the move
+is refused.

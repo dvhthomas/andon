@@ -38,10 +38,9 @@ func TestAGoAndSvelteAppGetsItsSettingsFromWhatIsThere(t *testing.T) {
 	})
 	p := For(files, read, "docs/adr")
 	want := map[string][]string{
-		"gate":           {"task check"},
-		"implementation": {"**/*.go", "**/*.ts", "**/*.svelte"},
-		"tests":          {"**/*_test.go", "**/*.test.ts", "web/frontend/e2e/**"},
-		"ignore":         {"**/testdata/**", "docs/plans/**"},
+		"gate":   {"task check"},
+		"red":    {"task test"},
+		"ignore": {"**/testdata/**", "docs/plans/**"},
 	}
 	for _, s := range p.Settings() {
 		if !slices.Equal(s.Values, want[s.Key]) {
@@ -60,11 +59,8 @@ func TestAGoAndSvelteAppGetsItsSettingsFromWhatIsThere(t *testing.T) {
 func TestAPlainGoModuleGetsGoSettings(t *testing.T) {
 	files, read := repo(map[string]string{"go.mod": "module x\n", "a.go": "", "a_test.go": "", "internal/x/testdata/in.go": ""})
 	p := For(files, read, "docs/adr")
-	if !slices.Equal(p.Gate.Values, []string{"go vet ./...", "go test ./..."}) {
-		t.Errorf("gate: got %q", p.Gate.Values)
-	}
-	if !slices.Equal(p.Tests.Values, []string{"**/*_test.go"}) || !slices.Equal(p.Implementation.Values, []string{"**/*.go"}) {
-		t.Errorf("got implementation %q, tests %q", p.Implementation.Values, p.Tests.Values)
+	if !slices.Equal(p.Gate.Values, []string{"go vet ./...", "go test ./..."}) || len(p.Red.Values) != 0 {
+		t.Errorf("gate %q, red %q: a Go module's gate is its tests, so red needs nothing of its own", p.Gate.Values, p.Red.Values)
 	}
 }
 
@@ -72,7 +68,7 @@ func TestAPlainGoModuleGetsGoSettings(t *testing.T) {
 func TestNothingIsGuessedWhereTheRepoGivesNoEvidence(t *testing.T) {
 	files, read := repo(map[string]string{"README.md": "", "notes.txt": ""})
 	p := For(files, read, "docs/adr")
-	if len(p.Gate.Values) != 0 || len(p.Implementation.Values) != 0 || len(p.Tests.Values) != 0 {
+	if len(p.Gate.Values) != 0 || len(p.Red.Values) != 0 {
 		t.Fatalf("proposed settings with no evidence: %+v", p)
 	}
 }
@@ -83,16 +79,9 @@ func TestAMakefileGateIsFound(t *testing.T) {
 	if got := For(files, read, "docs/adr").Gate.Values; !slices.Equal(got, []string{"make test"}) {
 		t.Errorf("gate: got %q", got)
 	}
-}
-
-// spec: B-INIT-05
-func TestANewGoModuleWithNoCodeYetGetsGoPatterns(t *testing.T) {
-	files, read := repo(map[string]string{"go.mod": "module x\n"})
+	files, read = repo(map[string]string{"Makefile": "check: lint test\nlint:\n\tgolangci-lint run\ntest:\n\tgo test ./...\n"})
 	p := For(files, read, "docs/adr")
-	if !slices.Equal(p.Implementation.Values, []string{"**/*.go"}) || !slices.Equal(p.Tests.Values, []string{"**/*_test.go"}) {
-		t.Errorf("got implementation %q, tests %q", p.Implementation.Values, p.Tests.Values)
-	}
-	if !strings.Contains(p.Implementation.Why, "go.mod") {
-		t.Errorf("the reason should name go.mod: %q", p.Implementation.Why)
+	if !slices.Equal(p.Gate.Values, []string{"make check"}) || !slices.Equal(p.Red.Values, []string{"make test"}) {
+		t.Errorf("gate %q, red %q", p.Gate.Values, p.Red.Values)
 	}
 }

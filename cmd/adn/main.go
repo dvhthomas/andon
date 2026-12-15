@@ -204,7 +204,7 @@ func cmdInit(args []string) error {
 	}
 	fmt.Println(`
 Next:
-  1. Read andon.yaml and set failure_line if your tests are not Go's.
+  1. Read andon.yaml: every setting is explained there.
   2. Commit everything init wrote, yourself, in your own terminal: the commit
      message's last paragraph needs the line  Role: person  and the hook asks
      you to type yes, because these are andon's settings. An agent
@@ -222,7 +222,7 @@ const briefLine = "If you were given an issue number, run `adn issue brief <N>` 
 // repo shows, prints them with the evidence, and asks before going on. A
 // setting the repo gives no evidence for must be given as a flag.
 func proposedSettings(opts initOpts) (scaffold.Options, error) {
-	o := scaffold.Options{Name: opts.name, Gate: opts.gate, Implementation: opts.impl, Tests: opts.test}
+	o := scaffold.Options{Name: opts.name, Gate: opts.gate, Red: opts.red}
 	listed, _ := gitOut(".", "ls-files", "--cached", "--others", "--exclude-standard")
 	var files []string
 	for f := range strings.Lines(listed) {
@@ -259,22 +259,12 @@ func proposedSettings(opts initOpts) (scaffold.Options, error) {
 		rows = append(rows, row{"name", o.Name, "given"})
 	}
 	fill("gate", &o.Gate, p.Gate)
-	fill("implementation", &o.Implementation, p.Implementation)
-	fill("tests", &o.Tests, p.Tests)
+	fill("red", &o.Red, p.Red)
 	o.Ignore = p.Ignore.Values
 	rows = append(rows, row{"ignore", strings.Join(p.Ignore.Values, "  "), p.Ignore.Why})
 
-	var missing []string
-	for _, m := range []struct {
-		flag string
-		vals []string
-	}{{"--gate", o.Gate}, {"--impl", o.Implementation}, {"--tests", o.Tests}} {
-		if len(m.vals) == 0 {
-			missing = append(missing, m.flag)
-		}
-	}
-	if len(missing) > 0 {
-		return o, fmt.Errorf("could not work out %s from this repo; give each as a flag (adn help init explains them)", strings.Join(missing, ", "))
+	if len(o.Gate) == 0 {
+		return o, errors.New("could not work out the gate from this repo (no Taskfile or Makefile check or test, no go.mod, package.json test script or Cargo.toml); give the commands that must pass with --gate, e.g. --gate 'npm run lint' --gate 'npm test'")
 	}
 	if !proposed {
 		return o, nil
@@ -634,6 +624,7 @@ func cmdGate(args []string) error {
 	if r.Tree == "" {
 		return runErr // never ran: dirty tree or not a repo
 	}
+	gateErr := runErr
 	if len(checkProblems) > 0 {
 		var b strings.Builder
 		b.WriteString("$ adn check\n")
@@ -656,7 +647,10 @@ func cmdGate(args []string) error {
 	failures := 0
 	switch {
 	case runErr != nil:
-		failures = countFailures(cfg.FailureLine, r.Output) + len(checkProblems)
+		failures = len(checkProblems)
+		if gateErr != nil {
+			failures += countFailures(cfg.FailureLine, r.Output)
+		}
 		fmt.Print(r.Output)
 	case r.Cached:
 		fmt.Printf("gate: pass (cached; tree %.10s already passed)\n", r.Tree)
@@ -665,7 +659,7 @@ func cmdGate(args []string) error {
 		fmt.Printf("gate: pass (tree %.10s)\n", r.Tree)
 	}
 	if *issueID != 0 {
-		if err := recordPass(*issueID, *as, r.Tree, failures, *out, evidenceText); err != nil {
+		if err := recordPass(*issueID, *as, r.Tree, failures, cfg.FailureLine != "", *out, evidenceText); err != nil {
 			return errors.Join(runErr, err)
 		}
 	}
@@ -674,7 +668,12 @@ func cmdGate(args []string) error {
 
 // countFailures counts failing cases in gate output. A failed gate with no
 // recognisable case lines (a format or vet failure) counts as one.
+// countFailures counts the failing cases in a failed gate run: the lines
+// failure_line matches, when the repo set one, or else one for the run.
 func countFailures(pattern, output string) int {
+	if pattern == "" {
+		return 1
+	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return 1
@@ -685,7 +684,7 @@ func countFailures(pattern, output string) int {
 	return 1
 }
 
-func recordPass(id int, as, tree string, failures int, outFile, text string) error {
+func recordPass(id int, as, tree string, failures int, counted bool, outFile, text string) error {
 	s, err := store()
 	if err != nil {
 		return err
@@ -724,7 +723,7 @@ func recordPass(id int, as, tree string, failures int, outFile, text string) err
 		if is.Branch != cur {
 			return is, fmt.Errorf("#%d is built on branch %s, you are on %s", id, is.Branch, cur)
 		}
-		next, note, err := tracker.Pass(is, w, as, tree, failures, tracker.Proof{Kind: tracker.FileEv, Ref: filepath.Base(outFile), Hash: sum}, time.Now().UTC())
+		next, note, err := tracker.Pass(is, w, as, tree, failures, counted, tracker.Proof{Kind: tracker.FileEv, Ref: filepath.Base(outFile), Hash: sum}, time.Now().UTC())
 		if note != "" {
 			fmt.Println(note)
 		}
@@ -887,24 +886,23 @@ func cmdRebase() error {
 	return nil
 }
 
-// redCheck proves the branch's tests fail without its code: it lays them
-// over the merge-base with main and runs them there. It returns the history
+// redCheck proves the branch's tests fail without its code: it lays the
+// branch's tests (its first code commit, and the tester's commits) over the
+// merge-base with main and runs the red commands there, which must exit
+// with a failure. It returns the history
 // event that records the proof.
 func redCheck(cfg config.Config, state string) (tracker.Event, error) {
 	mb, err := gitOut(".", "merge-base", "HEAD", cfg.Main)
 	if err != nil {
 		return tracker.Event{}, err
 	}
-	changed, err := branch.ChangedFiles(".", mb, "HEAD")
+	commits, err := branch.Read(".", mb)
 	if err != nil {
 		return tracker.Event{}, err
 	}
-	var tests []string
-	for _, f := range changed {
-		if cfg.KindOf(f) == config.Test && !glob.Any(cfg.Ignore, f) {
-			tests = append(tests, f)
-		}
-	}
+	// No file name or language says which code is a test: the tests are the
+	// branch's first code commit and what the tester committed.
+	tests := branch.TestFiles(cfg, commits)
 	cmds := cfg.Red
 	if len(cmds) == 0 {
 		cmds = cfg.Gate

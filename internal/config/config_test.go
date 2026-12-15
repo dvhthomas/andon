@@ -17,7 +17,7 @@ func TestLoadFillsDefaultsAndRequiresWhatOnlyTheRepoKnows(t *testing.T) {
 		}
 	}
 
-	write(`{"name":"x","gate":["go test ./..."],"implementation":["*.go"],"tests":["*_test.go"]}`)
+	write(`{"name":"x","gate":["go test ./..."]}`)
 	c, err := Load(dir)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -26,29 +26,48 @@ func TestLoadFillsDefaultsAndRequiresWhatOnlyTheRepoKnows(t *testing.T) {
 		t.Errorf("defaults not applied: %+v", c)
 	}
 
-	write(`{"name":"x","implementation":["*.go"],"tests":["*_test.go"]}`)
+	write(`{"name":"x"}`)
 	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "gate") {
 		t.Errorf("missing gate: got %v", err)
 	}
 }
 
-func TestKindOfLetsTestsWinOverImplementation(t *testing.T) {
-	c := Config{Implementation: []string{"*.go"}, Tests: []string{"*_test.go"}}
-	if c.KindOf("main_test.go") != Test {
-		t.Error("main_test.go should be a test")
+// spec: B-CODE-01
+func TestEverythingButDocsSettingsAndIgnoredPathsIsCode(t *testing.T) {
+	c := Defaults()
+	c.Ignore = []string{"vendor/**"}
+	for path, want := range map[string]Kind{
+		"main.go":                  Code,
+		"web/src/App.svelte":       Code,
+		"web/src/a.test.ts":        Code,
+		"scripts/release.sh":       Code,
+		"Taskfile.yml":             Code,
+		"README.md":                Other,
+		"docs/knowledge/x.md":      Other,
+		"andon.yaml":               Other,
+		"andon/roles/developer.md": Other,
+		".githooks/pre-push":       Other,
+		"vendor/lib/x.go":          Other,
+	} {
+		if got := c.KindOf(path); got != want {
+			t.Errorf("%s: got %v, want %v", path, got, want)
+		}
 	}
-	if c.KindOf("main.go") != Implementation {
-		t.Error("main.go should be implementation")
+}
+
+// spec: B-CODE-01
+func TestAnOlderRepoThatListsCodeAndTestPatternsStillLoads(t *testing.T) {
+	c, err := Parse([]byte("name: x\ngate: [go test ./...]\nimplementation: [\"*.go\"]\ntests: [\"*_test.go\"]\n"))
+	if err != nil {
+		t.Fatalf("an andon.yaml from before the patterns were dropped must still load: %v", err)
 	}
-	if c.KindOf("README.md") != Other {
-		t.Error("README.md should be other")
+	if c.KindOf("README.md") != Other || c.KindOf("main_test.go") != Code {
+		t.Error("the old patterns should no longer decide what is code")
 	}
 }
 
 const minimal = `name: x
 gate: [go test ./...]
-implementation: ["*.go"]
-tests: ["*_test.go"]
 `
 
 // spec: B-CONFIG-01
@@ -104,7 +123,7 @@ workflow:
 
 // spec: B-CONFIG-01
 func TestEachMissingSettingIsNamedSoThePersonCanFixIt(t *testing.T) {
-	ok := Config{Name: "x", Gate: []string{"true"}, Implementation: []string{"*.go"}, Tests: []string{"*_test.go"}}
+	ok := Config{Name: "x", Gate: []string{"true"}}
 	role := func(instr string, write ...string) Role { return Role{Instructions: instr, Write: write} }
 	for _, tc := range []struct {
 		name string
@@ -114,8 +133,6 @@ func TestEachMissingSettingIsNamedSoThePersonCanFixIt(t *testing.T) {
 		{"complete", func(*Config) {}, ""},
 		{"no name", func(c *Config) { c.Name = "" }, "name is required"},
 		{"no gate", func(c *Config) { c.Gate = nil }, "gate needs at least one command"},
-		{"no implementation", func(c *Config) { c.Implementation = nil }, "implementation paths are required (the red check and the branch rules use them"},
-		{"no tests", func(c *Config) { c.Tests = nil }, "test paths are required"},
 		{"person listed as a role", func(c *Config) { c.Roles = map[string]Role{"person": role("p.md", "**")} }, "person is the human and is built in"},
 		{"role with no instructions", func(c *Config) { c.Roles = map[string]Role{"designer": role("", "docs/**")} }, "designer needs an instructions file"},
 		{"role with no lane", func(c *Config) { c.Roles = map[string]Role{"designer": role("d.md")} }, "designer needs at least one pattern under write"},

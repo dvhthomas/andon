@@ -24,7 +24,7 @@ func TestGuardKeepsAgentsOutOfThePersonsFiles(t *testing.T) {
 		{"role instructions, absolute", "", toolCall{Paths: []string{filepath.Join(root, "andon/roles/tester.md")}}, "person's own file"},
 		{"hooks", "developer", toolCall{Paths: []string{".githooks/commit-msg"}, Dir: root}, "person's own file"},
 		{"code, any agent", "", toolCall{Paths: []string{"src/app.go"}, Dir: root}, ""},
-		{"code, the tester", "tester", toolCall{Paths: []string{"src/app.go"}, Dir: root}, "outside the tester role's lane"},
+		{"the spec, the tester", "tester", toolCall{Paths: []string{"SPEC.md"}, Dir: root}, "outside the tester role's lane"},
 		{"a test, the tester", "tester", toolCall{Paths: []string{"tests/app_test.sh"}, Dir: root}, ""},
 		{"outside the repo", "", toolCall{Paths: []string{filepath.Join(t.TempDir(), "andon.yaml")}}, ""},
 		{"skipping the hooks", "", toolCall{Command: "git commit --no-verify -m x"}, "without the repo's git hooks"},

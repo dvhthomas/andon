@@ -168,9 +168,10 @@ func buildFinished(is Issue, p Proof) error {
 }
 
 // Pass records one build pass: a gate run on tree with this many failures.
-// A pass must fail less than the one before; the first pass sets the
-// starting count. It exits to a person past the cap or on no progress.
-func Pass(is Issue, w Workflow, actor, tree string, failures int, p Proof, now time.Time) (Issue, string, error) {
+// When the failures are counted case by case (counted), a pass must fail
+// less than the one before; the first pass sets the starting count. Either
+// way it exits to a person past the cap.
+func Pass(is Issue, w Workflow, actor, tree string, failures int, counted bool, p Proof, now time.Time) (Issue, string, error) {
 	if is.State != w.BuildState || actor != w.Next(w.BuildState) {
 		return is, "", fmt.Errorf("a pass is a %s step in %s; #%d is %s", w.Next(w.BuildState), w.BuildState, is.ID, is.State)
 	}
@@ -178,7 +179,7 @@ func Pass(is Issue, w Workflow, actor, tree string, failures int, p Proof, now t
 	switch {
 	case is.Passes > 0 && tree == is.LastPassTree:
 		return is, "", fmt.Errorf("tree %.10s was already recorded as pass %d; commit a change first", tree, is.Passes)
-	case is.Passes > 0 && failures > 0 && failures >= is.LastFailures:
+	case counted && is.Passes > 0 && failures > 0 && failures >= is.LastFailures:
 		note = fmt.Sprintf("safety exit: pass %d has %d failures, pass %d had %d; no progress", is.Passes+1, failures, is.Passes, is.LastFailures)
 	case is.Passes+1 > w.MaxPasses:
 		note = fmt.Sprintf("safety exit: %d passes without finishing", w.MaxPasses)

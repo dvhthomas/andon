@@ -75,8 +75,8 @@ different times, but plays exactly one role at a time, and every commit says
 which, with a last line such as `Role: developer`. {{here}} roles:
 {{roles}}.
 
-**Lane.** The files a role may change: a tester changes tests, a pm changes
-the spec, and so on (the full list is further down). A commit hook, a small
+**Lane.** The files a role may change: a pm changes the spec, a reviewer
+only lessons, and so on (the full list is further down). A commit hook, a small
 program git runs on every commit, refuses a commit that touches files outside
 the committing role's lane, or that adds anything that looks like a password
 or key.
@@ -131,19 +131,28 @@ version of the code.
 recorded: {{build}}, whose turn belongs to the {{builder}}. A gate pass is
 also called a build pass.
 
-**Failure line.** How andon counts failing tests in the gate's output:
-`failure_line` in `andon.yaml`, a pattern matching the line one failing
-test prints. The default fits Go; set it for any other test runner, or gate
-passes and the red check cannot tell a failing test from any other error.
+**Code.** Every file except Markdown, andon's own settings and the paths
+`andon.yaml` says to ignore. Andon never needs to know the language: a
+change to code needs the `Spec:` and `Compound:` decisions below, whatever
+the files are called.
+
+**Failure line.** Optional: `failure_line` in `andon.yaml`, a pattern
+matching the line one failing test prints. With it, a failing gate pass
+counts its failing tests, and a pass that fails no less than the one before
+stops the build early. Without it, a failing pass counts as one failure, and
+the cap is what stops the build.
 
 **Cap.** A limit that stops endless loops: how often an issue may be sent
 back, and how many gate passes the build state may take. An issue that hits
 a cap goes to needs-person; that is called a **safety exit**.
 
-**Red check.** Evidence that the new tests test the change. Andon takes
-the branch's tests, puts them on the code as it was at the branch's starting
-point, and runs them. They must fail there: a test that passes without the change proves
-nothing about it.
+**Red check.** Evidence that the new tests test the change. The branch's
+tests are its first commit that changes code, which must be the failing tests
+on their own, and anything the tester committed. Andon puts them, as they are
+now, on the code as it was at the branch's starting point, and runs the `red`
+commands (the gate, unless `andon.yaml` names others). They must exit with a
+failure there: a test that passes without the change proves nothing about it.
+Any language's test runner works, because only the exit status counts.
 
 **Tracker.** Where issues are kept. The variable `ANDON_TRACKER` names it:
 a folder path keeps them as files on this machine, and `github:OWNER/REPO`
@@ -357,7 +366,7 @@ instructions built into andon.
 
 A repo set up before `andon.yaml` existed has an andon.json instead,
 which still works. To move it over, run `adn init` again, giving the same
-settings as flags (`--name`, `--gate`, `--impl` and `--tests`): it writes `andon.yaml` and the
+settings as flags (`--name`, `--gate`): it writes `andon.yaml` and the
 role files and leaves every existing file alone. Until andon.json is gone andon
 refuses to run, so no setting in it is silently ignored: copy any you still
 need into `andon.yaml`, then delete andon.json.

@@ -269,12 +269,12 @@ func Decisions(fsys fs.FS, cfg config.Config, files []string) []Problem {
 	return out
 }
 
-// declaresTest reports whether a test file declares a test function name.
+// declaresTest reports whether a code file declares a test function name.
 // Only Go-style names are recognised; other receipts are not checked.
 func declaresTest(fsys fs.FS, cfg config.Config, files []string, name string) bool {
 	decl := regexp.MustCompile(`\bfunc\s+` + name + `\(`)
 	for _, f := range files {
-		if cfg.KindOf(f) == config.Test && decl.MatchString(read(fsys, f)) {
+		if cfg.KindOf(f) == config.Code && decl.MatchString(read(fsys, f)) {
 			return true
 		}
 	}
@@ -359,7 +359,7 @@ func TraceSpec(fsys fs.FS, cfg config.Config, files []string) (Trace, bool) {
 		ids[m[1]] = true
 	}
 	for _, f := range files {
-		if cfg.KindOf(f) != config.Test {
+		if cfg.KindOf(f) != config.Code {
 			continue
 		}
 		for _, m := range citation.FindAllStringSubmatch(read(fsys, f), -1) {

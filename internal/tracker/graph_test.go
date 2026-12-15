@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ func specID(id string) Proof { return Proof{Kind: SpecEv, Ref: id, Hash: "spec"}
 
 func pass(t *testing.T, is Issue, tree string, failures int) (Issue, string) {
 	t.Helper()
-	is, note, err := Pass(is, Default(), "developer", tree, failures, file("out-"+tree), now)
+	is, note, err := Pass(is, Default(), "developer", tree, failures, true, file("out-"+tree), now)
 	if err != nil {
 		t.Fatalf("pass %s: %v", tree, err)
 	}
@@ -170,7 +171,7 @@ func TestBuildingEndsOnlyOnARecordedCleanPassOfTheSameTree(t *testing.T) {
 // spec: B-GRAPH-05
 func TestTheSameTreeCannotBeRecordedTwice(t *testing.T) {
 	is, _ := pass(t, building(t), "t1", 3)
-	if _, _, err := Pass(is, Default(), "developer", "t1", 2, file("x"), now); err == nil {
+	if _, _, err := Pass(is, Default(), "developer", "t1", 2, true, file("x"), now); err == nil {
 		t.Fatal("a second pass on an unchanged tree was recorded")
 	}
 }
@@ -285,8 +286,8 @@ func TestThePersonReturningAnIssueToBuildingResetsItsPasses(t *testing.T) {
 	now := time.Now()
 	gate := Proof{Kind: FileEv, Ref: "gate.txt", Hash: "g"}
 	is := Issue{ID: 1, Type: "feature", State: "building"}
-	is, _, _ = Pass(is, w, "developer", "t1", 0, gate, now)
-	is, note, _ := Pass(is, w, "developer", "t2", 1, gate, now)
+	is, _, _ = Pass(is, w, "developer", "t1", 0, true, gate, now)
+	is, note, _ := Pass(is, w, "developer", "t2", 1, true, gate, now)
 	if is.State != NeedsPerson || note == "" {
 		t.Fatalf("a pass with more failures should stop the issue: %s, %q", is.State, note)
 	}
@@ -294,9 +295,30 @@ func TestThePersonReturningAnIssueToBuildingResetsItsPasses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	is, note, err = Pass(is, w, "developer", "t3", 1, gate, now)
+	is, note, err = Pass(is, w, "developer", "t3", 1, true, gate, now)
 	if err != nil || note != "" || is.State != "building" || is.Passes != 1 {
 		t.Fatalf("after the person's return: state %s, pass %d, note %q, err %v", is.State, is.Passes, note, err)
+	}
+}
+
+// spec: I-LOOP-01
+// Without a failure_line, a failing pass knows only that it failed, not how
+// many cases did, so only the pass cap stops the build.
+func TestUncountedFailuresStopOnlyAtThePassCap(t *testing.T) {
+	w := Default()
+	gate := Proof{Kind: FileEv, Ref: "gate.txt", Hash: "g"}
+	is := Issue{ID: 1, Type: "feature", State: "building"}
+	for i := 1; i <= w.MaxPasses; i++ {
+		var note string
+		var err error
+		is, note, err = Pass(is, w, "developer", fmt.Sprintf("t%d", i), 1, false, gate, now)
+		if err != nil || note != "" {
+			t.Fatalf("pass %d of %d stopped the build: %q %v", i, w.MaxPasses, note, err)
+		}
+	}
+	is, note, _ := Pass(is, w, "developer", "last", 1, false, gate, now)
+	if is.State != NeedsPerson || !strings.Contains(note, "passes without finishing") {
+		t.Fatalf("the pass cap should still stop the build: %s %q", is.State, note)
 	}
 }
 

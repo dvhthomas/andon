@@ -11,8 +11,6 @@ func cfg() config.Config {
 	c := config.Defaults()
 	c.Name = "x"
 	c.Gate = []string{"true"}
-	c.Implementation = []string{"*.go", "templates/**"}
-	c.Tests = []string{"*_test.go"}
 	return c
 }
 
@@ -70,7 +68,9 @@ func TestEachRoleStaysInItsLane(t *testing.T) {
 		{"architect", "specs/001-x/plan.md", true},
 		{"architect", "main.go", false},
 		{"tester", "main_test.go", true},
-		{"tester", "main.go", false},
+		{"tester", "web/e2e/flow.spec.ts", true},
+		{"tester", "SPEC.md", false},
+		{"tester", "specs/001-x/spec.md", false},
 		{"tester", ".specify/bugs/b/assessment.md", true},
 		{"reviewer", "main.go", false},
 		{"reviewer", "docs/knowledge/x.md", true},
@@ -113,7 +113,7 @@ func TestCodeChangeWithoutASpecDecisionFails(t *testing.T) {
 	cs, head := good()
 	cs = cs[1:]
 	got := msgs(cfg(), cs, head)
-	if len(got) != 1 || !strings.Contains(got[0], "changes implementation but no spec") {
+	if len(got) != 1 || !strings.Contains(got[0], "changes code but no spec") {
 		t.Fatalf("got %v", got)
 	}
 	cs[0].Trailers["Spec"] = []string{"none — renames a private helper only"}
@@ -153,6 +153,23 @@ func TestCompoundNoneNeedsARealReason(t *testing.T) {
 }
 
 // spec: B-BRANCH-02
+// spec: B-CODE-01
+func TestAChangeToAnyCodeNeedsTheDecisionsWhateverItsLanguage(t *testing.T) {
+	cs := []Commit{commit("a", "developer", nil, "Taskfile.yml", "web/src/App.svelte")}
+	got := strings.Join(msgs(cfg(), cs, []string{"Taskfile.yml", "web/src/App.svelte"}), "\n")
+	if !strings.Contains(got, "compound") || !strings.Contains(got, "spec") {
+		t.Fatalf("a change to non-Go code should need the Spec and Compound decisions:\n%s", got)
+	}
+}
+
+// spec: B-CODE-01
+func TestASettingsOnlyCommitNeedsNoDecisions(t *testing.T) {
+	cs := []Commit{commit("a", "person", map[string][]string{ConfirmedTrailer: {"at a terminal"}}, "andon.yaml", ".githooks/commit-msg", "andon/roles/pm.md", "AGENTS.md")}
+	if got := msgs(cfg(), cs, []string{"andon.yaml"}); len(got) != 0 {
+		t.Fatalf("adopting andon is not a code change: %v", got)
+	}
+}
+
 func TestDocsOnlyBranchNeedsNoSpecOrCompound(t *testing.T) {
 	cs := []Commit{commit("a", "reviewer", nil, "docs/ops/run.md")}
 	if got := msgs(cfg(), cs, []string{"docs/ops/run.md"}); len(got) != 0 {
@@ -213,5 +230,26 @@ func TestAPersonCommitToTheSettingsThatSkippedTheHookIsFound(t *testing.T) {
 		if len(p) != 1 || p[0].Path != "ddddddd" || !strings.Contains(p[0].Msg, "andon/roles/tester.md") || strings.Contains(p[0].Msg, "main.go") || !strings.Contains(p[0].Msg, "amend") {
 			t.Fatalf("want one finding, for the unconfirmed commit's settings file, naming amend as a cause: %v", p)
 		}
+	}
+}
+
+// spec: B-RED-01
+func TestTheTestsAreTheFirstCodeCommitAndTheTestersCommits(t *testing.T) {
+	cs := []Commit{
+		commit("a", "pm", nil, "SPEC.md"),
+		commit("b", "developer", nil, "web/e2e/flow.spec.ts", "web/e2e/fixtures/doc.json", "docs/knowledge/x.md"),
+		commit("c", "developer", nil, "web/src/flow.ts", "web/e2e/flow.spec.ts"),
+		commit("d", "tester", nil, "cmd/x_test.go", "vendor/x.go"),
+		commit("e", "developer", nil, "cmd/x.go"),
+	}
+	c := cfg()
+	c.Ignore = []string{"vendor/**"}
+	got := TestFiles(c, cs)
+	want := []string{"cmd/x_test.go", "web/e2e/fixtures/doc.json", "web/e2e/flow.spec.ts"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("got %v, want %v: the code files of the first code commit and of tester commits, once each, sorted", got, want)
+	}
+	if got := TestFiles(c, cs[:1]); len(got) != 0 {
+		t.Errorf("a branch that changes no code has no tests: %v", got)
 	}
 }

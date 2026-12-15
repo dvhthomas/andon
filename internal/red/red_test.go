@@ -114,7 +114,7 @@ func TestTestsThatPassWithoutTheChangeAreRefused(t *testing.T) {
 
 // spec: B-RED-01
 func TestABranchWithNoTestsIsRefused(t *testing.T) {
-	if ok, note := Verdict(Result{}, `--- FAIL`); ok || !strings.Contains(note, "no test files") {
+	if ok, note := Verdict(Result{}, `--- FAIL`); ok || !strings.Contains(note, "changes no code") {
 		t.Errorf("want a refusal, got %v %q", ok, note)
 	}
 }
@@ -125,6 +125,17 @@ func TestRedWithoutAFailingTestLineIsLabelledUnconfirmed(t *testing.T) {
 	ok, note := Verdict(r, `--- FAIL`)
 	if !ok || !strings.Contains(note, "unconfirmed") || !strings.Contains(note, "set failure_line") {
 		t.Errorf("want a red verdict labelled unconfirmed, naming failure_line, got %v %q", ok, note)
+	}
+}
+
+// spec: B-RED-01
+func TestAnyTestRunnerIsReadByItsExitStatus(t *testing.T) {
+	// A failing exit status is the evidence: no output pattern is needed, so
+	// a vitest, pytest or shell test fails the same way a Go test does.
+	r := Result{TestFiles: []string{"web/a.test.ts"}, Failed: true, Output: " ❯ src/a.test.ts (1 test | 1 failed)\n"}
+	ok, note := Verdict(r, "")
+	if !ok || strings.Contains(note, "unconfirmed") || !strings.Contains(note, "exit") {
+		t.Errorf("want a red verdict from the exit status alone, got %v %q", ok, note)
 	}
 }
 

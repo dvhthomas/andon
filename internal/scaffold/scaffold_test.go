@@ -13,7 +13,7 @@ import (
 )
 
 func opts() Options {
-	return Options{Name: "demo", Gate: []string{"true"}, Implementation: []string{"*.go"}, Tests: []string{"*_test.go"}}
+	return Options{Name: "demo", Gate: []string{"true"}}
 }
 
 // A freshly scaffolded repo passes its own checks at once (decision D13).

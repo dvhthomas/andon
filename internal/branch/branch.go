@@ -29,14 +29,10 @@ func Roles(cfg config.Config) []string {
 	return append(cfg.RoleNames(), "person")
 }
 
-// guarded paths no agent role writes: the repo's settings, its role
-// instructions and its hooks are the person's.
-var guarded = []string{"andon.yaml", "andon.json", "andon/**", ".githooks/**"}
-
 // Guarded reports whether path is one of the person's own files:
 // andon's settings, role instructions and hooks.
 func Guarded(path string) bool {
-	return glob.Any(guarded, path)
+	return glob.Any(config.SettingsPaths, path)
 }
 
 // ConfirmedTrailer is the trailer the commit hook adds when the person
@@ -70,11 +66,40 @@ func BuiltinLanes(cfg config.Config) map[string]config.Lane {
 		"pm":        {Write: append(specLane, compoundHomes...)},
 		"architect": {Write: append(planLane, compoundHomes...)},
 		"developer": {Write: []string{"**"}, NeverWrite: append(append([]string{}, specLane...), ".specify/**")},
-		"tester":    {Write: append(append(append([]string{}, cfg.Tests...), ".specify/bugs/**"), compoundHomes...)},
-		"reviewer":  {Write: compoundHomes},
+		// The tester writes tests and the fixtures they need, in any language,
+		// so its lane is not limited by file names. A tester who also writes
+		// the code is caught by the red check: its tests then pass without
+		// the developer's commits.
+		"tester":   {Write: []string{"**"}, NeverWrite: append([]string{}, specLane...)},
+		"reviewer": {Write: compoundHomes},
 	}
 	maps.Copy(lanes, cfg.Lanes)
 	return lanes
+}
+
+// TestFiles lists the branch's tests, whatever their language or name: the
+// code files of its first commit that changes code, which holds the failing
+// tests on their own, and of every tester commit. Docs, andon's settings and
+// ignored paths are left out.
+func TestFiles(cfg config.Config, commits []Commit) []string {
+	var out []string
+	add := func(c Commit) {
+		for _, f := range c.Files {
+			if cfg.KindOf(f) == config.Code && !slices.Contains(out, f) {
+				out = append(out, f)
+			}
+		}
+	}
+	seenCode := false
+	for _, c := range commits {
+		changesCode := slices.ContainsFunc(c.Files, func(f string) bool { return cfg.KindOf(f) == config.Code })
+		if changesCode && !seenCode || first(c.Trailers["Role"]) == "tester" {
+			add(c)
+		}
+		seenCode = seenCode || changesCode
+	}
+	slices.Sort(out)
+	return out
 }
 
 // MayWrite reports whether role may change path.
@@ -183,12 +208,12 @@ func roleScope(cfg config.Config, commits []Commit) []check.Problem {
 	return out
 }
 
-// specDecision: a branch that changes implementation either changes the spec
+// specDecision: a branch that changes code either changes the spec
 // (standing spec or a feature spec) or says why not. Checked for the branch
 // as a whole, because the spec is written first, in its own commit, by a
 // different role.
 func specDecision(cfg config.Config, commits []Commit) []check.Problem {
-	if !touches(cfg, commits, config.Implementation) {
+	if !touches(cfg, commits, config.Code) {
 		return nil
 	}
 	for _, c := range commits {
@@ -201,14 +226,14 @@ func specDecision(cfg config.Config, commits []Commit) []check.Problem {
 			return nil
 		}
 	}
-	return []check.Problem{{Rule: "spec", Path: "branch", Msg: "changes implementation but no spec; edit " + cfg.Spec + " or add a `Spec: none — <reason>` trailer"}}
+	return []check.Problem{{Rule: "spec", Path: "branch", Msg: "changes code but no spec; edit " + cfg.Spec + " or add a `Spec: none — <reason>` trailer"}}
 }
 
 // compoundDeclared: a branch that changes code or tests says what it taught:
 // `Compound: <path>` naming a record it added or changed, or
 // `Compound: none — <reason>`.
 func compoundDeclared(cfg config.Config, commits []Commit, headFiles []string) []check.Problem {
-	if !touches(cfg, commits, config.Implementation) && !touches(cfg, commits, config.Test) {
+	if !touches(cfg, commits, config.Code) {
 		return nil
 	}
 	changed := map[string]bool{}

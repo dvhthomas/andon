@@ -51,16 +51,15 @@ var envDocs = []argDoc{
 // flag.UnquoteUsage turns into the placeholder shown after the flag.
 
 type initOpts struct {
-	name             string
-	gate, impl, test list
-	yes              bool
+	name      string
+	gate, red list
+	yes       bool
 }
 
 func (o *initOpts) define(fs *flag.FlagSet) {
 	fs.StringVar(&o.name, "name", "", "The repo's name, written to andon.yaml as `NAME`; by default the repo's folder name. Issues record it, so issues for different repos in one tracker can be told apart; use something short and stable, such as the repository's directory name.")
 	fs.Var(&o.gate, "gate", "May be given more than once; replaces the gate init works out. One `COMMAND` the gate runs, through the shell, from the repo's root; the gate passes only if every command exits 0, run in the order given. Quote it, e.g. --gate 'go test ./...'. Typically formatting, lint and tests.")
-	fs.Var(&o.impl, "impl", "May be given more than once; replaces the patterns init works out. A `PATTERN` matching the product's code, e.g. '*.go' or 'src/**'. `*` matches within one folder, `**` across folders. The red check uses it to tell code from tests.")
-	fs.Var(&o.test, "tests", "May be given more than once; replaces the patterns init works out. A `PATTERN` matching test files, e.g. '*_test.go' or 'tests/**'. Where a file matches both --impl and --tests, it counts as a test.")
+	fs.Var(&o.red, "red", "May be given more than once; replaces the red command init works out. One `COMMAND` the red check runs to show the branch's tests fail without its code: the files the tester committed are laid over the code from before the change, and the commands must exit with a failure. Give it when the gate also lints or formats, e.g. --red 'go test ./...'; without it, the red check runs the gate.")
 	fs.BoolVar(&o.yes, "yes", false, "Accept the settings init works out, and make every offered change to files the repo already had (AGENTS.md, CLAUDE.md, GEMINI.md), without asking. Without it, init asks at the terminal; with no terminal it writes nothing. A change to an existing file you decline is printed so you can make it yourself.")
 }
 
@@ -127,17 +126,17 @@ func commands() []command {
 	return []command{
 		{
 			Name: "init", Group: groupRepo,
-			Synopsis: "[--name NAME] [--gate COMMAND] [--impl PATTERN] [--tests PATTERN] [--yes]",
+			Synopsis: "[--name NAME] [--gate COMMAND] [--red COMMAND] [--yes]",
 			Summary:  "set a repo up for andon; never overwrites a file",
 			About: "Run once by the person, from the root of a git repo, new or existing. It writes andon.yaml (the repo's settings, with the built-in roles and workflow spelled out and every key explained), each role's instructions in andon/roles/, AGENTS.md, SPEC.md, the docs folders, and the git hooks in .githooks, and points git at those hooks (core.hooksPath).\n\n" +
-				"With no flags, init works the settings out from the repo and shows each with where it came from, then asks before writing: the name is the repo's folder; the gate is the Taskfile's check or test task, the Makefile's check or test target, or the language's own tests (go.mod, package.json, Cargo.toml); the code patterns come from the source files present, the test patterns from the test files and e2e, tests or __tests__ folders present; and a docs folder whose every file is dated (plans, reports) is ignored. A flag replaces that one setting. If the repo shows nothing for one, init stops and names the flag to give.\n\n" +
+				"With no flags, init works the settings out from the repo and shows each with where it came from, then asks before writing: the name is the repo's folder; the gate is the Taskfile's check or test task, the Makefile's check or test target, or the language's own tests (go.mod, package.json, Cargo.toml); the red command is the test task or target beside a check gate; and a docs folder whose every file is dated (plans, reports) is ignored. A flag replaces that one setting. If the repo shows no gate, init stops and asks for --gate.\n\n" +
 				"A file that already exists is never overwritten; it is listed as kept. In a repo with commits, andon adopts the current commit: earlier history is not judged. The branch you are on becomes the main branch work merges into. If AGENTS.md, CLAUDE.md or GEMINI.md already exist, init offers the one change each needs so agents find andon, and asks first unless --yes is given.",
 			Flags: func(fs *flag.FlagSet) { (&initOpts{}).define(fs) },
 			Examples: []example{
 				{"adn init", "show the settings worked out from the repo, and write them after a yes"},
 				{"adn init --gate 'make ci'", "the same, but with this gate instead of the one found"},
-				{"adn init --name shop --gate 'go vet ./...' --gate 'go test ./...' --impl '*.go' --tests '*_test.go'", "give every setting; nothing is worked out or asked"},
-				{"adn init --name web --gate 'npm test' --impl 'src/**' --tests 'src/**/*.test.ts' --yes", "set up a web app, accepting the offered edits to existing files"},
+				{"adn init --name shop --gate 'go vet ./...' --gate 'go test ./...' --red 'go test ./...'", "give every setting; nothing is worked out or asked"},
+				{"adn init --yes", "accept the settings worked out, and the offered edits to existing files, without asking"},
 			},
 			Run: cmdInit,
 		},

@@ -1,17 +1,16 @@
 // Package propose works out andon's settings for a repo from what is in it,
 // so the person setting a repo up confirms settings instead of composing
 // them. Each value comes with the evidence it was drawn from; where the repo
-// gives none, nothing is proposed and the person must say.
+// gives none, nothing is proposed and the person must say. Only the gate
+// command depends on the repo's tools; nothing here needs to know which
+// files are code or tests.
 package propose
 
 import (
-	"fmt"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/dvhthomas/andon/internal/glob"
 )
 
 // Setting is one proposed setting: the andon.yaml key, its values, and why.
@@ -21,14 +20,15 @@ type Setting struct {
 	Why    string
 }
 
-// Proposal is the settings init would write for a repo.
+// Proposal is the settings init would write for a repo. Red may be empty:
+// the red check then runs the gate.
 type Proposal struct {
-	Gate, Implementation, Tests, Ignore Setting
+	Gate, Red, Ignore Setting
 }
 
 // Settings lists the proposal in the order andon.yaml has them.
 func (p Proposal) Settings() []Setting {
-	return []Setting{p.Gate, p.Implementation, p.Tests, p.Ignore}
+	return []Setting{p.Gate, p.Red, p.Ignore}
 }
 
 // For proposes settings from the repo's files (slash-separated, relative to
@@ -36,29 +36,12 @@ func (p Proposal) Settings() []Setting {
 // read one. decisions is the decisions folder, which is never ignored even
 // though its files are dated.
 func For(files []string, read func(string) string, decisions string) Proposal {
-	ignore := ignored(files, decisions)
-	var live []string
-	for _, f := range files {
-		if !glob.Any(ignore.Values, f) {
-			live = append(live, f)
-		}
+	g := gate(files, read)
+	return Proposal{
+		Gate:   g,
+		Red:    red(g, files, read),
+		Ignore: ignored(files, decisions),
 	}
-	p := Proposal{
-		Gate:           gate(files, read),
-		Implementation: implementation(live),
-		Tests:          tests(live),
-		Ignore:         ignore,
-	}
-	// A new Go module with no code yet still says what its code will be.
-	if slices.Contains(files, "go.mod") {
-		if len(p.Implementation.Values) == 0 {
-			p.Implementation.Values, p.Implementation.Why = []string{"**/*.go"}, "go.mod at the root, no code yet"
-		}
-		if len(p.Tests.Values) == 0 {
-			p.Tests.Values, p.Tests.Why = []string{"**/*_test.go"}, "go.mod at the root, no tests yet"
-		}
-	}
-	return p
 }
 
 // taskLine finds a top-level task in a Taskfile, indented under tasks:.
@@ -106,72 +89,26 @@ func gate(files []string, read func(string) string) Setting {
 	return s
 }
 
-// sourceExts are the extensions counted as product code, in the order they
-// are proposed.
-var sourceExts = []string{".go", ".ts", ".tsx", ".js", ".jsx", ".svelte", ".vue", ".py", ".rs", ".rb", ".java", ".kt", ".swift", ".c", ".cc", ".cpp", ".cs"}
-
-func implementation(files []string) Setting {
-	s := Setting{Key: "implementation"}
-	var counts []string
-	for _, ext := range sourceExts {
-		n := 0
-		for _, f := range files {
-			if path.Ext(f) == ext && !strings.HasSuffix(f, ".d.ts") {
-				n++
+// red is the repo's test-only command, when the gate is its broader check:
+// the red check then runs just the tests, so a lint or format failure is
+// not taken for a failing test.
+func red(g Setting, files []string, read func(string) string) Setting {
+	s := Setting{Key: "red"}
+	if len(g.Values) != 1 {
+		return s
+	}
+	switch g.Values[0] {
+	case "task check":
+		for _, tf := range []string{"Taskfile.yml", "Taskfile.yaml", "taskfile.yml"} {
+			if slices.Contains(files, tf) && taskLine("test").MatchString(read(tf)) {
+				s.Values, s.Why = []string{"task test"}, tf+" has a test task beside the check task the gate runs"
+				return s
 			}
 		}
-		if n > 0 {
-			s.Values = append(s.Values, "**/*"+ext)
-			counts = append(counts, fmt.Sprintf("%d %s", n, ext))
+	case "make check":
+		if makeTarget("test").MatchString(read("Makefile")) {
+			s.Values, s.Why = []string{"make test"}, "the Makefile has a test target beside the check target the gate runs"
 		}
-	}
-	if len(counts) > 0 {
-		s.Why = "files found: " + strings.Join(counts, ", ")
-	}
-	return s
-}
-
-// testNames are the file-name forms test runners use.
-var testNames = []string{"**/*_test.go", "**/*.test.ts", "**/*.spec.ts", "**/*.test.tsx", "**/*.spec.tsx", "**/*.test.js", "**/*.spec.js", "**/test_*.py", "**/*_test.py", "**/*_spec.rb"}
-
-// testDirs are folder names whose whole content is test code, helpers
-// included.
-var testDirs = []string{"e2e", "__tests__", "tests"}
-
-func tests(files []string) Setting {
-	s := Setting{Key: "tests"}
-	var counts []string
-	for _, pattern := range testNames {
-		n := 0
-		for _, f := range files {
-			if glob.Match(pattern, f) {
-				n++
-			}
-		}
-		if n > 0 {
-			s.Values = append(s.Values, pattern)
-			counts = append(counts, fmt.Sprintf("%d %s", n, strings.TrimPrefix(pattern, "**/")))
-		}
-	}
-	var dirs []string
-	for _, f := range files {
-		parts := strings.Split(f, "/")
-		for i, part := range parts[:len(parts)-1] {
-			if slices.Contains(testDirs, part) {
-				dir := strings.Join(parts[:i+1], "/")
-				if !slices.Contains(dirs, dir) {
-					dirs = append(dirs, dir)
-				}
-				break // the outermost test folder covers the rest
-			}
-		}
-	}
-	for _, d := range dirs {
-		s.Values = append(s.Values, d+"/**")
-		counts = append(counts, "the "+d+" folder")
-	}
-	if len(counts) > 0 {
-		s.Why = "found: " + strings.Join(counts, ", ")
 	}
 	return s
 }
