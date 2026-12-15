@@ -1,5 +1,5 @@
 #!/bin/sh
 # Role lanes: every commit names its role and touches only that role's files.
-bin="${ANDON_BIN:-adn}"
-command -v "$bin" >/dev/null 2>&1 || { echo "commit-msg: '$bin' not found; put the adn binary on PATH or set ANDON_BIN" >&2; exit 1; }
+bin="${ANDON_BIN:-andon}"
+command -v "$bin" >/dev/null 2>&1 || { echo "commit-msg: '$bin' not found; put the andon binary on PATH or set ANDON_BIN" >&2; exit 1; }
 exec "$bin" hook commit-msg "$1"
