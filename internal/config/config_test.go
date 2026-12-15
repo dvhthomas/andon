@@ -22,7 +22,7 @@ func TestLoadFillsDefaultsAndRequiresWhatOnlyTheRepoKnows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.Spec != "SPEC.md" || c.AgentsCapBytes == 0 {
+	if c.Spec != "SPEC.md" || c.Knowledge == "" {
 		t.Errorf("defaults not applied: %+v", c)
 	}
 

@@ -403,3 +403,30 @@ func TestInitSaysWhatItCouldNotWorkOut(t *testing.T) {
 		t.Fatalf("want a refusal naming the flag to give; got %v", err)
 	}
 }
+
+// spec: B-BRANCH-07
+func TestABranchMayNameTheSpecItemItsLessonBecame(t *testing.T) {
+	for _, tc := range []struct {
+		name, test string
+		ok         bool
+	}{
+		{"proven by a test", "package x\n\n// spec: B-LAB-01\n", true},
+		{"not proven", "package x\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			labRepo(t)
+			mustGit(t, ".", "switch", "-q", "-c", "lesson")
+			spec, _ := os.ReadFile("SPEC.md")
+			commitMsg(t, "spec\n\nRole: pm", map[string]string{"SPEC.md": string(spec) + "\n### B-LAB-01 A rule a return taught\nThe lab does the thing.\n"})
+			commitMsg(t, "test\n\nRole: developer", map[string]string{"lab_test.go": tc.test})
+			commitMsg(t, "fix\n\nCompound: B-LAB-01\nRole: developer", map[string]string{"impl.go": "package x\n\n// fixed\n"})
+			err := run([]string{"branch"})
+			if tc.ok && err != nil {
+				t.Fatalf("a proven spec item the branch wrote should be accepted as its lesson: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("a spec item no test proves was accepted as the branch's lesson")
+			}
+		})
+	}
+}

@@ -56,10 +56,28 @@ func TestHealthyRepoHasNoProblems(t *testing.T) {
 }
 
 // spec: B-CHECK-02
-func TestRootAgentsFileOverItsCapFails(t *testing.T) {
+func TestAgentsFileSizeIsTheRepos(t *testing.T) {
 	fsys := healthy()
-	fsys["AGENTS.md"] = &fstest.MapFile{Data: []byte("`SPEC.md` `web/AGENTS.md`" + strings.Repeat("x", 9000))}
-	expectOne(t, fsys, "cap is 8000")
+	fsys["AGENTS.md"] = &fstest.MapFile{Data: []byte("`SPEC.md` `web/AGENTS.md`" + strings.Repeat("x", 30000))}
+	for i := range 6 {
+		fsys[fmt.Sprintf("p%d/AGENTS.md", i)] = &fstest.MapFile{Data: []byte(strings.Repeat("y", 5000))}
+		fsys["AGENTS.md"].Data = append(fsys["AGENTS.md"].Data, []byte(fmt.Sprintf(" p%d/AGENTS.md", i))...)
+	}
+	if got := problems(t, fsys); len(got) != 0 {
+		t.Fatalf("with no limits set, size is the repo's own business: %v", got)
+	}
+	c := cfg()
+	c.AgentsCapBytes, c.NestedAgentsCapBytes, c.NestedAgentsMax = 8000, 1500, 5
+	var got []string
+	for _, p := range Run(fsys, c) {
+		got = append(got, p.String())
+	}
+	all := strings.Join(got, "\n")
+	for _, want := range []string{"AGENTS.md: 30", "cap is 8000", "7 nested AGENTS.md files, cap is 5", "cap is 1500"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("a limit the repo sets is enforced: want %q in\n%s", want, all)
+		}
+	}
 }
 
 // spec: B-CHECK-02

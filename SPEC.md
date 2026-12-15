@@ -15,10 +15,11 @@ So import paths, MIME types, platform names and patterns relative to some
 other folder are not checked; nor are routes such as `/api/convert`, URLs,
 fenced code blocks, and paths with an `<placeholder>`.
 
-### B-CHECK-02 Always-loaded context is capped
-The root `AGENTS.md` is at most `agents_cap_bytes`. Each nested `AGENTS.md` is
-at most `nested_agents_cap_bytes`, there are at most `nested_agents_max` of
-them, and each is listed in the root file.
+### B-CHECK-02 Nested AGENTS.md files are listed; sizes are the repo's choice
+Each nested `AGENTS.md` is listed in the root file, so an agent can find it.
+Sizes are limited only where `andon.yaml` sets a limit: the root `AGENTS.md`
+at most `agents_cap_bytes`, each nested one at most `nested_agents_cap_bytes`,
+and at most `nested_agents_max` of them.
 
 ### B-CHECK-03 Notes carry their retrieval keys and a receipt
 A note in the knowledge folder has `title`, `status`, `updated`,
@@ -69,7 +70,8 @@ the branch as a whole.
 
 ### B-BRANCH-02 Code changes declare what they taught
 A branch that changes code (B-CODE-01) carries `Compound: <path>` naming a record
-the branch added or changed, or `Compound: none — <reason>`. Docs-only branches
+the branch added or changed, `Compound: <ID>` naming a spec item (B-BRANCH-07),
+or `Compound: none — <reason>`. Docs-only branches
 are exempt.
 
 ### B-GRAPH-01 Work moves only along legal edges, by the edge's role
@@ -153,6 +155,12 @@ compound declaration is `none`.
 ### B-BRANCH-04 History before adoption is not judged
 `adn init` on an existing repo records the adoption commit; the branch
 rules compare against the merge-base with main, or the adoption commit.
+
+### B-BRANCH-07 A lesson that is a rule is named as a proven spec item
+`Compound:` may name a spec item ID instead of a path, when what the change
+taught is a rule the product must follow. It is accepted only when the item is
+in the standing spec at the branch's tip, the branch changed the spec, and a
+test cites the item.
 
 ### B-BRANCH-05 Merge-ready branches contain main
 The move to merge-ready is refused for a branch that does not contain the tip

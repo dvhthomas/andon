@@ -242,7 +242,7 @@ func accepted(kind string, p Proof) bool {
 // back: the return taught something, so the branch must say what.
 func CompoundNoneRefused(is Issue, declaredNoneOnly bool) error {
 	if declaredNoneOnly && is.TotalReturns() > 0 {
-		return fmt.Errorf("#%d was sent back %d time(s); a return is a miss someone can learn from, so `Compound: none` is not accepted. Record what the return taught (docs/knowledge, docs/adr or docs/ops) and name it in a `Compound:` trailer", is.ID, is.TotalReturns())
+		return fmt.Errorf("#%d was sent back %d time(s); a return is a miss someone can learn from, so `Compound: none` is not accepted. Record what the return taught and name it in a `Compound:` trailer: if it is a rule the product must follow, a spec item proven by a test (Compound: <ID>); otherwise a note, decision or runbook (docs/knowledge, docs/adr or docs/ops)", is.ID, is.TotalReturns())
 	}
 	return nil
 }

@@ -47,10 +47,11 @@ type Config struct {
 	// Knowledge holds findings; Decisions holds dated ADRs.
 	Knowledge string `yaml:"knowledge"`
 	Decisions string `yaml:"decisions"`
-	// Caps keep the always-loaded context small.
-	AgentsCapBytes       int `yaml:"agents_cap_bytes"`
-	NestedAgentsCapBytes int `yaml:"nested_agents_cap_bytes"`
-	NestedAgentsMax      int `yaml:"nested_agents_max"`
+	// Optional size limits on the AGENTS.md files; 0 (the default) is none.
+	// How much an agent reads is the repo's choice, not a fact andon checks.
+	AgentsCapBytes       int `yaml:"agents_cap_bytes,omitempty"`
+	NestedAgentsCapBytes int `yaml:"nested_agents_cap_bytes,omitempty"`
+	NestedAgentsMax      int `yaml:"nested_agents_max,omitempty"`
 	// Ignore lists paths that are data, not part of the repo's description:
 	// templates, fixtures, generated output.
 	Ignore []string `yaml:"ignore,omitempty"`
@@ -116,15 +117,12 @@ func (c Config) Flow() tracker.Workflow {
 // Defaults are the values a repo gets for every field it leaves out.
 func Defaults() Config {
 	return Config{
-		Spec:                 "SPEC.md",
-		Docs:                 []string{"AGENTS.md", "**/AGENTS.md", "SPEC.md", "docs/**/*.md", ".specify/memory/*.md"},
-		Knowledge:            "docs/knowledge",
-		Decisions:            "docs/adr",
-		AgentsCapBytes:       8000,
-		NestedAgentsCapBytes: 1500,
-		NestedAgentsMax:      5,
-		Ignore:               []string{"**/testdata/**"},
-		Main:                 "main",
+		Spec:      "SPEC.md",
+		Docs:      []string{"AGENTS.md", "**/AGENTS.md", "SPEC.md", "docs/**/*.md", ".specify/memory/*.md"},
+		Knowledge: "docs/knowledge",
+		Decisions: "docs/adr",
+		Ignore:    []string{"**/testdata/**"},
+		Main:      "main",
 	}
 }
 

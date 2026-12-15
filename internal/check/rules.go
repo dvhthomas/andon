@@ -22,7 +22,7 @@ func AgentsFiles(fsys fs.FS, cfg config.Config, files []string) []Problem {
 	if root == "" {
 		return []Problem{{"agents", "AGENTS.md", "missing; every repo describes itself here"}}
 	}
-	if n := len(root); n > cfg.AgentsCapBytes {
+	if n := len(root); cfg.AgentsCapBytes > 0 && n > cfg.AgentsCapBytes {
 		out = append(out, Problem{"agents", "AGENTS.md", fmt.Sprintf("%d bytes, cap is %d; move task-specific rules into notes or a nested AGENTS.md", n, cfg.AgentsCapBytes)})
 	}
 	var nested []string
@@ -31,11 +31,11 @@ func AgentsFiles(fsys fs.FS, cfg config.Config, files []string) []Problem {
 			nested = append(nested, f)
 		}
 	}
-	if len(nested) > cfg.NestedAgentsMax {
+	if cfg.NestedAgentsMax > 0 && len(nested) > cfg.NestedAgentsMax {
 		out = append(out, Problem{"agents", ".", fmt.Sprintf("%d nested AGENTS.md files, cap is %d", len(nested), cfg.NestedAgentsMax)})
 	}
 	for _, f := range nested {
-		if n := len(read(fsys, f)); n > cfg.NestedAgentsCapBytes {
+		if n := len(read(fsys, f)); cfg.NestedAgentsCapBytes > 0 && n > cfg.NestedAgentsCapBytes {
 			out = append(out, Problem{"agents", f, fmt.Sprintf("%d bytes, cap is %d", n, cfg.NestedAgentsCapBytes)})
 		}
 		if !strings.Contains(root, f) {

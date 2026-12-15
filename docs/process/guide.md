@@ -175,8 +175,9 @@ job, such as a release. They are how what one piece of work learned reaches
 the next.
 
 **Compound line.** A line in a commit message, `Compound: <file>`, naming
-the lesson, decision or runbook a branch added, or `Compound: none — <reason>`
-when it added none. Like `Role:`, it must be in the message's last
+the lesson, decision or runbook a branch added, or the ID of a spec item it
+wrote (`Compound: B-...`) when the lesson is a rule the product must follow,
+or `Compound: none — <reason>` when it added none. Like `Role:`, it must be in the message's last
 paragraph, the block git reads as **trailers**: put `Compound:`, `Role:`
 and any other such lines together at the end, with no blank line between
 them. Every branch that changes code needs one before review
@@ -283,9 +284,12 @@ secrets in a password manager or secrets store, and commit only a
 reference to them.
 
 A branch that changes code must also carry a compound line, naming the
-lesson, decision or runbook it added: `Compound: <path>`, or
-`Compound: none — <reason>`. An issue that was sent back at least once may
-not say none.
+lesson, decision or runbook it added: `Compound: <path>`. When what it
+learned is a rule the product must follow, the lesson goes into the spec
+instead: a new spec item, cited by a test, named as `Compound: <ID>`; andon
+accepts it only if the branch changed the spec and a test proves the item.
+Otherwise `Compound: none — <reason>`. An issue that was sent back at least
+once may not say none: a miss usually means the spec lacked a rule.
 
 ### What counts as proof
 

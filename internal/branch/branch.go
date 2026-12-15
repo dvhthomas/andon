@@ -6,6 +6,7 @@ package branch
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -117,14 +118,24 @@ func MayWrite(cfg config.Config, role, path string) bool {
 	return glob.Any(lane.Write, path) && !glob.Any(lane.NeverWrite, path)
 }
 
+// SpecAtHead is the standing spec at the branch's tip: its item IDs, and
+// those no test cites.
+type SpecAtHead struct {
+	IDs, Uncited []string
+}
+
 // Check applies the branch rules. headFiles lists the files at the tip.
-func Check(cfg config.Config, commits []Commit, headFiles []string) []check.Problem {
+func Check(cfg config.Config, commits []Commit, headFiles []string, spec SpecAtHead) []check.Problem {
 	var out []check.Problem
 	out = append(out, roleScope(cfg, commits)...)
 	out = append(out, specDecision(cfg, commits)...)
-	out = append(out, compoundDeclared(cfg, commits, headFiles)...)
+	out = append(out, compoundDeclared(cfg, commits, headFiles, spec)...)
 	return out
 }
+
+// specItem matches a spec item ID, which a Compound line may name instead
+// of a path.
+var specItem = regexp.MustCompile(`^[BIJ]-[A-Z0-9]+-\d{2}$`)
 
 // SpecRatchet reports spec items unproven at the tip that were proven at
 // the base. A proof may not be lost, and a new item arrives with
@@ -229,10 +240,11 @@ func specDecision(cfg config.Config, commits []Commit) []check.Problem {
 	return []check.Problem{{Rule: "spec", Path: "branch", Msg: "changes code but no spec; edit " + cfg.Spec + " or add a `Spec: none — <reason>` trailer"}}
 }
 
-// compoundDeclared: a branch that changes code or tests says what it taught:
-// `Compound: <path>` naming a record it added or changed, or
-// `Compound: none — <reason>`.
-func compoundDeclared(cfg config.Config, commits []Commit, headFiles []string) []check.Problem {
+// compoundDeclared: a branch that changes code says what it taught:
+// `Compound: <path>` naming a record it added or changed, `Compound: <ID>`
+// naming a spec item it wrote and a test proves (a lesson that is a rule of
+// the product), or `Compound: none — <reason>`.
+func compoundDeclared(cfg config.Config, commits []Commit, headFiles []string, spec SpecAtHead) []check.Problem {
 	if !touches(cfg, commits, config.Code) {
 		return nil
 	}
@@ -255,6 +267,10 @@ func compoundDeclared(cfg config.Config, commits []Commit, headFiles []string) [
 				continue
 			}
 			switch {
+			case specItem.MatchString(v):
+				if msg := specCompound(cfg, v, changed, spec); msg != "" {
+					out = append(out, check.Problem{Rule: "compound", Path: c.Hash[:7], Msg: msg})
+				}
 			case strings.HasPrefix(v, "none"):
 				out = append(out, check.Problem{Rule: "compound", Path: c.Hash[:7], Msg: "`Compound: none` needs a reason of at least three words"})
 			case !head[v]:
@@ -265,9 +281,23 @@ func compoundDeclared(cfg config.Config, commits []Commit, headFiles []string) [
 		}
 	}
 	if !declared {
-		out = append(out, check.Problem{Rule: "compound", Path: "branch", Msg: "no `Compound:` trailer; name the note, decision or runbook this change added, or `Compound: none — <reason>`, in a commit message's last paragraph together with its `Role:` line (a Compound line in any other paragraph is not read)"})
+		out = append(out, check.Problem{Rule: "compound", Path: "branch", Msg: "no `Compound:` trailer; name the note, decision or runbook this change added, the spec item it wrote when the lesson is a rule (`Compound: B-...`, proven by a test), or `Compound: none — <reason>`, in a commit message's last paragraph together with its `Role:` line (a Compound line in any other paragraph is not read)"})
 	}
 	return out
+}
+
+// specCompound checks a Compound line naming a spec item: the lesson was
+// written into the spec by this branch, and a test proves it.
+func specCompound(cfg config.Config, id string, changed map[string]bool, spec SpecAtHead) string {
+	switch {
+	case !slices.Contains(spec.IDs, id):
+		return id + " is not an item of " + cfg.Spec
+	case !changed[cfg.Spec]:
+		return "names " + id + ", but the branch did not change " + cfg.Spec + "; write the rule this change taught into the spec, as its own item"
+	case slices.Contains(spec.Uncited, id):
+		return id + " is not proven: no test cites it (`spec: " + id + "`)"
+	}
+	return ""
 }
 
 func touches(cfg config.Config, commits []Commit, kind config.Kind) bool {

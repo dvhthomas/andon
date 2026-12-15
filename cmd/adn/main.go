@@ -443,12 +443,14 @@ func readBranch(baseFlag string) (branchState, []check.Problem, error) {
 	if err != nil {
 		return branchState{}, nil, err
 	}
-	problems := branch.Check(cfg, commits, head)
-
 	headFS, err := branch.OpenRev(".", "HEAD")
 	if err != nil {
 		return branchState{}, nil, err
 	}
+	headTrace, _ := check.TraceSpec(headFS, cfg, nil)
+	headUncited := check.Uncited(headFS, cfg)
+	problems := branch.Check(cfg, commits, head, branch.SpecAtHead{IDs: headTrace.IDs, Uncited: headUncited})
+
 	var baseUncited []string
 	if base != "" {
 		baseFS, err := branch.OpenRev(".", base)
@@ -457,7 +459,7 @@ func readBranch(baseFlag string) (branchState, []check.Problem, error) {
 		}
 		baseUncited = check.Uncited(baseFS, cfg)
 	}
-	problems = append(problems, branch.SpecRatchet(cfg, baseUncited, check.Uncited(headFS, cfg))...)
+	problems = append(problems, branch.SpecRatchet(cfg, baseUncited, headUncited)...)
 	problems = append(problems, specCollisions(cfg)...)
 
 	changed := map[string]bool{}

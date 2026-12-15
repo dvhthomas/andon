@@ -28,8 +28,11 @@ You make the tests pass without changing what the spec says.
 Every branch that changes code carries a `Compound:` trailer: the path of a
 lesson the change added (`docs/knowledge/<slug>.md`, with `title`, `status`,
 `updated`, `applies_to`, `symptoms`, `verified_by` frontmatter), or
-`Compound: none — <reason>` if nothing was learned. An issue that was sent
-back has taught something; `none` is refused for it.
+`Compound: none — <reason>` if nothing was learned. When the lesson is a rule
+the product must follow, it belongs in the spec instead: ask the pm for the
+spec item (you may not write the spec), cite it in a test, and name its ID:
+`Compound: B-...`. An issue that was sent back has taught something; `none`
+is refused for it, so first ask whether the miss was a rule the spec lacked.
 
 Your lane: everything except the spec files. When you rebase, keep other
 roles' commits as they are. If one is wrong (a broken trailer, say), report it

@@ -26,7 +26,7 @@ func commit(hash, role string, trailers map[string][]string, files ...string) Co
 
 func msgs(cfg config.Config, cs []Commit, head []string) []string {
 	var out []string
-	for _, p := range Check(cfg, cs, head) {
+	for _, p := range Check(cfg, cs, head, SpecAtHead{}) {
 		out = append(out, p.String())
 	}
 	return out
@@ -251,5 +251,39 @@ func TestTheTestsAreTheFirstCodeCommitAndTheTestersCommits(t *testing.T) {
 	}
 	if got := TestFiles(c, cs[:1]); len(got) != 0 {
 		t.Errorf("a branch that changes no code has no tests: %v", got)
+	}
+}
+
+// spec: B-BRANCH-07
+func TestALessonThatIsARuleIsNamedAsAProvenSpecItem(t *testing.T) {
+	code := commit("b", "developer", nil, "main.go", "main_test.go")
+	specEdit := commit("a", "pm", nil, "SPEC.md")
+	spec := SpecAtHead{IDs: []string{"B-RUN-01", "B-RUN-02"}, Uncited: []string{"B-RUN-02"}}
+	named := func(id string) map[string][]string { return map[string][]string{"Compound": {id}} }
+	head := []string{"SPEC.md", "main.go", "main_test.go"}
+	for _, tc := range []struct {
+		name    string
+		commits []Commit
+		want    string // "" when accepted
+	}{
+		{"a proven item the branch wrote", []Commit{specEdit, code, commit("c", "developer", named("B-RUN-01"))}, ""},
+		{"an item no test proves", []Commit{specEdit, code, commit("c", "developer", named("B-RUN-02"))}, "B-RUN-02 is not proven"},
+		{"an item that is not in the spec", []Commit{specEdit, code, commit("c", "developer", named("B-RUN-09"))}, "B-RUN-09 is not an item of SPEC.md"},
+		{"a spec the branch did not change", []Commit{code, commit("c", "developer", named("B-RUN-01"))}, "did not change SPEC.md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, p := range Check(cfg(), tc.commits, head, spec) {
+				if p.Rule == "compound" {
+					got = append(got, p.String())
+				}
+			}
+			switch {
+			case tc.want == "" && len(got) != 0:
+				t.Fatalf("refused: %v", got)
+			case tc.want != "" && (len(got) != 1 || !strings.Contains(got[0], tc.want)):
+				t.Fatalf("want one compound problem containing %q, got %v", tc.want, got)
+			}
+		})
 	}
 }
