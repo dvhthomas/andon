@@ -54,7 +54,7 @@ func Init(dir string, o Options) (written, skipped []string, err error) {
 		}
 		rel := strings.TrimPrefix(p, "templates/")
 		rel = strings.ReplaceAll(rel, "dot-", ".")
-		files[rel] = []byte(strings.ReplaceAll(string(body), "{{name}}", o.Name))
+		files[rel] = []byte(strings.NewReplacer("{{name}}", o.Name, "{{person_rule}}", strings.TrimRight(PersonRule, "\n")).Replace(string(body)))
 		return nil
 	})
 	if err != nil {

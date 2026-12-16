@@ -51,9 +51,9 @@ var envDocs = []argDoc{
 // flag.UnquoteUsage turns into the placeholder shown after the flag.
 
 type initOpts struct {
-	name, main, tracker string
-	gate, red           list
-	yes                 bool
+	name, main, tracker, skill string
+	gate, red                  list
+	yes                        bool
 }
 
 func (o *initOpts) define(fs *flag.FlagSet) {
@@ -62,6 +62,7 @@ func (o *initOpts) define(fs *flag.FlagSet) {
 	fs.StringVar(&o.name, "name", "", "The repo's name, written to andon.yaml as `NAME`; by default the name of the repository origin points at, else the main checkout's folder (never a worktree's folder). Issues record it, so issues for different repos in one tracker can be told apart; use something short and stable, such as the repository's directory name.")
 	fs.Var(&o.gate, "gate", "May be given more than once; replaces the gate init works out. One `COMMAND` the gate runs, through the shell, from the repo's root; the gate passes only if every command exits 0, run in the order given. Quote it, e.g. --gate 'go test ./...'. Typically formatting, lint and tests.")
 	fs.Var(&o.red, "red", "May be given more than once; replaces the red command init works out. One `COMMAND` the red check runs to show the branch's tests fail without its code: the files the tester committed are laid over the code from before the change, and the commands must exit with a failure. Give it when the gate also lints or formats, e.g. --red 'go test ./...'; without it, the red check runs the gate.")
+	fs.StringVar(&o.skill, "skill", "", "Also write andon's agent skill to `DIR`/andon/SKILL.md, for agent tools that load skills from a folder; give the folder your tool reads skills from (its documentation names it). The skill only sends the agent to AGENTS.md, `andon issue brief` and `andon guide`, so the rules stay in one place. Without it no skill is written; an existing SKILL.md there is never overwritten. The path is relative to the repo's top folder.")
 	fs.BoolVar(&o.yes, "yes", false, "Accept the settings init works out, and make every offered change to files the repo already had (AGENTS.md, CLAUDE.md, GEMINI.md), without asking. Without it, init asks at the terminal; with no terminal it writes nothing. A change to an existing file you decline is printed so you can make it yourself.")
 }
 

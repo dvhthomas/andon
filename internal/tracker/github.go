@@ -28,6 +28,9 @@ import (
 type GitHub struct {
 	Repo string
 	Run  func(stdin []byte, args ...string) ([]byte, error)
+	// Flow is the workflow an issue follows, for the plain-language status
+	// in its description. Nil: the built-in workflow.
+	Flow func(Issue) (Workflow, error)
 }
 
 // Backend is what andon needs from a tracker. Local and GitHub are the
@@ -271,6 +274,9 @@ func (g GitHub) Create(fn func(id int) Issue) (Issue, error) {
 	if err := g.post(is); err != nil {
 		return Issue{}, err
 	}
+	if err := g.sync(is); err != nil {
+		return is, err
+	}
 	if len(is.BlockedBy) > 0 || is.Parent != 0 {
 		args := []string{"issue", "edit", strconv.Itoa(n), "--repo", g.Repo}
 		if len(is.BlockedBy) > 0 {
@@ -339,28 +345,32 @@ func (g GitHub) meta(id int) (ghMeta, error) {
 	return m, nil
 }
 
-// sync makes GitHub show the record: its one state label, and closed exactly
-// when it is done. It also undoes a state label or close made by hand.
+// sync makes GitHub show the record: its one state label, closed exactly
+// when it is done, and the plain-language status as its description. It
+// also undoes a state label or close made by hand.
 func (g GitHub) sync(is Issue) error {
 	m, err := g.meta(is.ID)
 	if err != nil {
 		return err
 	}
+	w := Default()
+	if g.Flow != nil {
+		if w, err = g.Flow(is); err != nil {
+			return err
+		}
+	}
 	want := stateLabel(is.State)
-	args := []string{"issue", "edit", strconv.Itoa(is.ID), "--repo", g.Repo}
-	edit := false
+	args := []string{"issue", "edit", strconv.Itoa(is.ID), "--repo", g.Repo, "--body-file", "-"}
 	for _, l := range m.Labels {
 		if strings.HasPrefix(l, statePrefix) && l != want {
-			args, edit = append(args, "--remove-label", l), true
+			args = append(args, "--remove-label", l)
 		}
 	}
 	if !slices.Contains(m.Labels, want) {
-		args, edit = append(args, "--add-label", want), true
+		args = append(args, "--add-label", want)
 	}
-	if edit {
-		if _, err := g.gh(nil, args...); err != nil {
-			return err
-		}
+	if _, err := g.gh([]byte(Status(is, w)), args...); err != nil {
+		return err
 	}
 	switch closed, done := m.State == "closed", is.State == "done"; {
 	case done && !closed:

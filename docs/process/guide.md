@@ -59,7 +59,10 @@ is trusted, so the person's settings stay theirs only as long as agents
 never claim that role. (Only when andon itself is being tested with no person present,
 the variable `ANDON_ACT_FOR_PERSON` can hold the reason an agent is acting
 for the person; the step is then recorded as made on the person's behalf.
-Agents never set it in real work.)
+Agents never set it in real work.) The person decides and agents do the
+rest: an agent runs every command itself and brings the person only
+decisions, one at a time, each with the answer it proposes. For a move that
+is the person's, it gives them the one command to run, ready to paste.
 
 **Agent.** An AI coding tool working in a repo. Andon works the same
 with any of them.

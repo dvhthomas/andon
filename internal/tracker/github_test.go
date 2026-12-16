@@ -28,6 +28,7 @@ type fakeGH struct {
 
 type fakeIssue struct {
 	title     string
+	body      string
 	labels    []string
 	closed    bool
 	comments  []fakeComment
@@ -108,7 +109,7 @@ func (f *fakeGH) Run(stdin []byte, args ...string) ([]byte, error) {
 	case args[0] == "issue" && args[1] == "create":
 		n := f.next
 		f.next++
-		is := &fakeIssue{title: flag(args, "--title")[0]}
+		is := &fakeIssue{title: flag(args, "--title")[0], body: flag(args, "--body")[0]}
 		f.issues[n] = is
 		for _, l := range flag(args, "--label") {
 			f.label(is, l, true)
@@ -121,6 +122,9 @@ func (f *fakeGH) Run(stdin []byte, args ...string) ([]byte, error) {
 		return nil, nil
 	case args[0] == "issue" && args[1] == "edit":
 		is := f.issue(args[2])
+		if b := flag(args, "--body-file"); len(b) > 0 && b[0] == "-" {
+			is.body = string(stdin)
+		}
 		for _, l := range flag(args, "--remove-label") {
 			f.label(is, l, false)
 		}

@@ -76,6 +76,7 @@ What andon writes, so you can read it on GitHub:
 | a comment starting **andon record N** | andon's full record after change N: state, history, evidence hashes. The latest record *is* the issue; earlier ones are its history |
 | "blocked by" and sub-issue links | `--blocked-by` and `--parent`, as GitHub's own dependencies |
 | closed | the issue is `done` |
+| the issue's description | who it waits on (you, an agent role, or nobody), what its state means, its last move and, when it waits on you, the command for each choice. andon rewrites it on every change; the audit does not check it |
 
 Andon creates the labels the first time it needs them.
 

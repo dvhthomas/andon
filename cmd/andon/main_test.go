@@ -766,3 +766,66 @@ func TestTheVersionNamesWhatIsRunning(t *testing.T) {
 		}
 	}
 }
+
+// spec: B-INIT-08
+func TestAgentsAreToldThePersonDecidesAndTheyOperate(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	chdir(t, dir)
+	if err := cmdInit([]string{"--name", "x", "--gate", "true", "--yes"}); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _ := os.ReadFile("AGENTS.md")
+	for _, want := range []string{scaffold.PersonRuleHeading, "one at a time", "ready to paste"} {
+		if !strings.Contains(string(fresh), want) {
+			t.Errorf("a new repo's AGENTS.md lacks %q:\n%s", want, fresh)
+		}
+	}
+
+	adopted := t.TempDir()
+	mustGit(t, adopted, "init", "-q", "-b", "main")
+	chdir(t, adopted)
+	mustWrite(t, "AGENTS.md", "# mine\n")
+	for range 2 {
+		if err := cmdInit([]string{"--name", "x", "--gate", "true", "--yes"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agents, _ := os.ReadFile("AGENTS.md")
+	if n := strings.Count(string(agents), scaffold.PersonRuleHeading); n != 1 || !strings.HasPrefix(string(agents), "# mine\n") {
+		t.Errorf("an adopted AGENTS.md has the person rule %d times, want once after its own text:\n%s", n, agents)
+	}
+}
+
+// spec: B-INIT-09
+func TestInitInstallsASkillOnlyWhenAsked(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	chdir(t, dir)
+	args := []string{"--name", "x", "--gate", "true", "--yes"}
+	if err := cmdInit(args); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join("skills", "andon", "SKILL.md")); err == nil {
+		t.Fatal("a skill was written without --skill")
+	}
+	if err := cmdInit(append(args, "--skill", "skills")); err != nil {
+		t.Fatal(err)
+	}
+	skill, err := os.ReadFile(filepath.Join("skills", "andon", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("--skill wrote no skill: %v", err)
+	}
+	for _, want := range []string{"name: andon\n", "description: ", "andon issue brief", "andon guide", "AGENTS.md"} {
+		if !strings.Contains(string(skill), want) {
+			t.Errorf("the skill lacks %q:\n%s", want, skill)
+		}
+	}
+	mustWrite(t, filepath.Join("skills", "andon", "SKILL.md"), "mine\n")
+	if err := cmdInit(append(args, "--skill", "skills")); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join("skills", "andon", "SKILL.md")); string(b) != "mine\n" {
+		t.Fatalf("an existing skill was overwritten: %q", b)
+	}
+}

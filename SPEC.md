@@ -231,6 +231,22 @@ github.com, `tracker: github:OWNER/REPO`. After setting the hooks folder it
 reads back the one git uses, and says how to fix it when a worktree's own
 config overrides it.
 
+### B-INIT-08 The person decides; agents run andon
+The AGENTS.md init writes says the person decides and the agent operates:
+the agent runs every andon and git command itself and brings the person only
+decisions, one at a time, in plain words, each with the answer it proposes.
+A move that is the person's is still theirs (I-PERSON-01): the agent says what
+is being decided and gives the one command for the person to run, ready to
+paste. Adopting a repo whose AGENTS.md lacks the rule offers to append it, as
+for the brief line (B-INIT-03); a second run adds nothing.
+
+### B-INIT-09 Init installs an agent skill only when asked
+`andon init --skill DIR` writes `DIR/andon/SKILL.md`, for agent tools that
+load skills from a folder. The skill says when to use andon and sends the
+agent to `andon issue brief`, `andon guide` and AGENTS.md rather than
+repeating their rules, so the rules stay in one place. Without the flag no
+skill is written; an existing one is never overwritten.
+
 ### B-TRACK-04 Issues need no setup, and every worktree shares them
 Issues are kept where `ANDON_TRACKER` says, else where andon.yaml's `tracker`
 says, else in `.git/andon/issues`. Git's own directory is shared by every
@@ -241,6 +257,14 @@ seen in another.
 Evidence files go in `ANDON_EVIDENCE`, else beside a tracker folder someone
 named, else in `.git/andon/evidence`, for GitHub trackers too, so a gate pass
 recorded in one worktree is found by a review in another.
+
+### B-TRACK-06 A GitHub issue says whose turn it is
+On every andon write to a GitHub issue, its description becomes a short
+status in plain words: who it waits on (the person, or the agent role, or
+nobody once done), what its state means, and its last move. When it waits on
+the person, the status names the choices and the command for each. The
+record comments stay the issue's record; the description is regenerated from
+them and is not audited.
 
 ### B-INIT-06 andon runs at the top of a git repo
 Every command but `guide`, `version` and `guard` runs only in the top folder of
@@ -279,6 +303,13 @@ When no checkout has the issue's branch, the brief sends the agent to the
 worktree it was asked from, not the repo's main checkout, which other work
 shares. When git there does not use the repo's `.githooks`, the brief says
 which folder it uses, where that is set, and the one command that fixes it.
+
+### B-BRIEF-03 A pm brief interviews the person for a spec
+The built-in pm instructions, which the brief hands over, have the pm write a
+feature's spec by interviewing the person: one question at a time, each with
+the answer the pm proposes for the person to accept or correct, starting from
+what the issue and the repo already say. When the spec is written, the pm
+tells the person in plain words what it says and asks whether to approve it.
 
 ### B-TRACK-01 Issues can live on GitHub, written only by andon
 With `tracker: github:OWNER/REPO` in andon.yaml (or the same in

@@ -6,6 +6,8 @@ an index of where things are and the few rules that apply everywhere.
 If you were given an issue number, run `andon issue brief <N>` and follow it
 before anything else. `andon guide` explains the whole process.
 
+{{person_rule}}
+
 ## Where things are
 
 - What the product must do today: `SPEC.md`. Behaviours (B-), invariants (I-),

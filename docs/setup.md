@@ -192,12 +192,15 @@ When it finishes, run `andon issue ready` to see whose turn it is, and
    docs folders of dated plans or reports are left out of the doc checks.
    Read what it shows before typing yes. Where you already have a file, init keeps yours and asks before changing it:
    - an `AGENTS.md`: may it add one line telling agents to run
-     `andon issue brief <N>`?
+     `andon issue brief <N>`? And a short section saying you decide and the
+     agent runs every command, bringing you only decisions?
    - a CLAUDE.md or GEMINI.md: may it add `@AGENTS.md` as the first line?
      Those tools read their own file instead of `AGENTS.md`, so without this
      they never see andon's rules.
 
-   Answer `y` to each, or pass `--yes` to accept them all.
+   Answer `y` to each, or pass `--yes` to accept them all. If your agent
+   tool loads skills from a folder, add `--skill <that folder>` and init also
+   writes a small `andon/SKILL.md` there that points the agent to andon.
 2. **Connect your existing hooks**, if the repo already had git hooks in
    `.githooks/`. Init kept them, so add two lines: the commit-msg hook runs
    `andon hook commit-msg "$1"`, and the pre-push hook runs

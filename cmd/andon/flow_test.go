@@ -631,3 +631,19 @@ func TestABranchFindingsHintNamesTheCommand(t *testing.T) {
 		t.Errorf("the hint should name `andon branch --help`:\n%s", got)
 	}
 }
+
+// spec: B-BRIEF-03
+func TestAPmBriefInterviewsThePersonForTheSpec(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	s, _ := store()
+	is, _ := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "proposed"}
+	})
+	out := captureStdout(t, func() error { return issueBrief(s, []string{strconv.Itoa(is.ID)}) })
+	for _, want := range []string{"You are the pm", "one question at a time", "the answer you propose", "in plain words", "whether to approve it"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the pm's brief lacks %q:\n%s", want, out)
+		}
+	}
+}

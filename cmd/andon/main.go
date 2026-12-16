@@ -189,6 +189,17 @@ func cmdInit(args []string) error {
 	for _, s := range skipped {
 		fmt.Println("kept   ", s, "(exists)")
 	}
+	if opts.skill != "" {
+		ok, err := scaffold.WriteSkill(opts.skill)
+		if err != nil {
+			return err
+		}
+		if p := filepath.Join(opts.skill, scaffold.SkillFile); ok {
+			fmt.Println("wrote  ", p)
+		} else {
+			fmt.Println("kept   ", p, "(exists)")
+		}
+	}
 	if o.AdoptedAt != "" {
 		fmt.Printf("adopted at %.10s; earlier history is not judged\n", o.AdoptedAt)
 	}
@@ -358,8 +369,8 @@ type offer struct {
 }
 
 // adoptionOffers lists the changes an existing repo needs so every agent
-// finds andon: AGENTS.md points to the brief, and tool files that are
-// read instead of AGENTS.md import it. Each is offered once; a file that
+// finds andon: AGENTS.md points to the brief and says the person decides,
+// and tool files that are read instead of AGENTS.md import it. Each is offered once; a file that
 // already has it gets nothing.
 func adoptionOffers(dir string) []offer {
 	var out []offer
@@ -374,6 +385,19 @@ func adoptionOffers(dir string) []offer {
 					return err
 				}
 				return os.WriteFile(agents, []byte(strings.TrimRight(string(now), "\n")+"\n\n"+briefLine+"\n"), 0o644)
+			},
+		})
+	}
+	if b, err := os.ReadFile(agents); err == nil && !strings.Contains(string(b), scaffold.PersonRuleHeading) {
+		out = append(out, offer{
+			path: "AGENTS.md", line: scaffold.PersonRule, how: "append this section",
+			question: "AGENTS.md exists. Append a section telling agents that the person decides and they run every command, bringing the person only decisions?",
+			apply: func() error {
+				now, err := os.ReadFile(agents) // as it is now, not when offered
+				if err != nil {
+					return err
+				}
+				return os.WriteFile(agents, []byte(strings.TrimRight(string(now), "\n")+"\n\n"+scaffold.PersonRule), 0o644)
 			},
 		})
 	}
@@ -1090,7 +1114,7 @@ func store() (tracker.Backend, error) {
 	if owner, name, ok := strings.Cut(repo, "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
 		return nil, usageErr("for example github:my-org/my-app; for a folder instead, give its path", "the tracker %s (from %s) names no GitHub repository: after github: it needs OWNER/REPO", where, from)
 	}
-	return tracker.GitHub{Repo: repo, Run: tracker.GHCLI}, nil
+	return tracker.GitHub{Repo: repo, Run: tracker.GHCLI, Flow: workflowOf}, nil
 }
 
 // evStore is where evidence files go: ANDON_EVIDENCE, else beside a tracker
