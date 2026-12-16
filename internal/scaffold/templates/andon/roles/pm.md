@@ -19,8 +19,10 @@ so a past mistake is not specified again.
   (`Role: pm`). Move to `spec-review` with
   `--evidence specs/<NNN>-<slug>/spec.md`. Then tell the person, in plain words,
   what the spec says, and ask whether to approve it. Approving is their move:
-  when they answer, relay their exact words with
-  `andon issue move <N> approved --as person --said "<their words>"`.
+  when they answer and andon.yaml has `person_confirm: agent`, relay their
+  exact words with `andon issue move <N> approved --as person --said -`,
+  their words on standard input; otherwise run the move without `--said` so
+  andon asks them in a dialog.
 - Bug, `cited`: read the reproduction in the issue's history. If an existing
   spec item says what should happen, move to `approved` with `--spec <ID>`. If
   the spec is silent, add the item (commit as pm) and then move with its ID.

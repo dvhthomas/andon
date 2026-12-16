@@ -53,8 +53,14 @@ heading line, such as `### B-EVAL-03 Totals include tax`.
 
 **Person.** The human in charge. Only the person approves specs, merges, and
 settles anything the rules cannot. Andon checks that a person's move
-is really made by a person: it asks at the terminal for a confirmation to be
-typed. It cannot check commits the same way: a commit marked `Role: person`
+is really made by a person: it raises a dialog, using the system's own tool,
+that names the move and asks them to approve it, or, with no dialog, asks at
+the terminal for one word, yes. The repo chooses which in andon.yaml
+(`person_confirm`). A dialog is a speed bump, not a proof: an agent that can
+click the screen can click it too. `andon issue move ... --then STATE`
+makes a chain of the person's moves with one confirmation. Apart from
+commits to andon's own settings, which always need the dialog or terminal,
+it cannot check commits the same way: a commit marked `Role: person`
 is trusted, so the person's settings stay theirs only as long as agents
 never claim that role. (Only when andon itself is being tested with no person present,
 the variable `ANDON_ACT_FOR_PERSON` can hold the reason an agent is acting
@@ -63,8 +69,9 @@ Agents never set it in real work.) The person decides and agents do the
 rest: an agent runs every command itself and brings the person only
 decisions, one at a time, each with the answer it proposes. It finds the
 issue the person means from their words (`andon issue find`). For a move that
-is the person's, it asks, and relays their answer with `--said`: the move
-records their words and shows it was relayed. That is a record, not a proof:
+is the person's, it asks; in a repo with `person_confirm: agent` it relays
+their answer with `--said`, and the move records their words and shows it
+was relayed. That is a record, not a proof:
 an agent that lied could forge it, and the record would show it did.
 
 **Agent.** An AI coding tool working in a repo. Andon works the same

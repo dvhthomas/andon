@@ -99,7 +99,7 @@ func TestAPersonCommitToTheSettingsNeedsThePersonAtATerminal(t *testing.T) {
 
 	write()
 	answer("", errNoTerminal)
-	if err := cmdHook([]string{msgFile}); err == nil || !strings.Contains(err.Error(), "needs the person to confirm it at a terminal") {
+	if err := cmdHook([]string{msgFile}); err == nil || !strings.Contains(err.Error(), "needs the person to confirm it") {
 		t.Fatalf("an agent's shell, with no terminal, committed the settings as person: %v", err)
 	}
 	t.Setenv("ANDON_ACT_FOR_PERSON", "testing andon with nobody here")

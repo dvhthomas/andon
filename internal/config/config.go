@@ -69,6 +69,10 @@ type Config struct {
 	// not fall. Unset, a failing pass counts its failing command and check
 	// problems, and only the pass cap stops a build.
 	FailureLine string `yaml:"failure_line,omitempty"`
+	// PersonConfirm is how the person confirms their moves: "dialog" (the
+	// default), "terminal", or "agent", which also lets an agent relay the
+	// person's words. See PersonConfirmModes.
+	PersonConfirm string `yaml:"person_confirm,omitempty"`
 	// Red runs the tests when andon checks that a branch's tests fail
 	// without its code. Default: the gate.
 	Red []string `yaml:"red,omitempty"`
@@ -116,6 +120,17 @@ func (c Config) Flow() tracker.Workflow {
 		return tracker.Default()
 	}
 	return *c.Workflow
+}
+
+// PersonConfirmModes are the values person_confirm may take.
+var PersonConfirmModes = []string{"dialog", "terminal", "agent"}
+
+// Confirm is how the person confirms a move: PersonConfirm, or "dialog".
+func (c Config) Confirm() string {
+	if c.PersonConfirm == "" {
+		return "dialog"
+	}
+	return c.PersonConfirm
 }
 
 // Defaults are the values a repo gets for every field it leaves out.
@@ -186,6 +201,9 @@ func (c Config) Validate() error {
 		if owner, name, ok := strings.Cut(repo, "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
 			return fmt.Errorf("%s: tracker %q names no GitHub repository: after github: it needs OWNER/REPO, e.g. github:my-org/my-app", FileName, c.Tracker)
 		}
+	}
+	if c.PersonConfirm != "" && !slices.Contains(PersonConfirmModes, c.PersonConfirm) {
+		return fmt.Errorf("%s: person_confirm is %q; it must be one of %s", FileName, c.PersonConfirm, strings.Join(PersonConfirmModes, ", "))
 	}
 	switch {
 	case c.Name == "":

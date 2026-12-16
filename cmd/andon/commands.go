@@ -109,6 +109,7 @@ func (o *guardOpts) define(fs *flag.FlagSet) {
 
 type moveOpts struct {
 	as, evidence, reason, spec, spinOff, said string
+	then                                      list
 }
 
 func (o *moveOpts) define(fs *flag.FlagSet) {
@@ -117,6 +118,7 @@ func (o *moveOpts) define(fs *flag.FlagSet) {
 	fs.StringVar(&o.reason, "reason", "", "A written reason (`TEXT`) of at least three words and at most 2000 characters, in quotes so the shell passes it as one argument, or - to read it from standard input (not both --reason - and --said -). Control characters other than line breaks and tabs, and characters that reorder text, are refused. It is for a move whose evidence is a reason: sending work back to specifying, pulling an issue to needs-person, or explaining a plan. Give at most one of --evidence, --reason and --spec.")
 	fs.StringVar(&o.spec, "spec", "", "A spec item `ID`, such as B-LOGIN-02, that is in the repo's committed standing spec. Used by the pm to say which spec item a reproduced bug breaks. Run from inside the issue's repo. Give at most one of --evidence, --reason and --spec.")
 	fs.StringVar(&o.said, "said", "", "Only with --as person, made by an agent: the person's own `WORDS`, exactly as they said them to you in this conversation, in quotes, e.g. --said \"yes, approve it\", or - to read them from standard input, which needs no shell quoting (printf '%s' \"$words\" | andon issue move 9 approved --as person --said -). At most 2000 characters; line breaks and tabs are kept, and any other control character, or one that reorders text, is refused. The move then needs no terminal; the words are recorded on the move and shown wherever it is shown, as relayed by an agent. Never put words in the person's mouth: ask them, and relay only their answer.")
+	fs.Var(&o.then, "then", "Only with --as person; may be given more than once. After the move to STATE, also move to this `STATE`, in order, with the same evidence and one confirmation for them all, e.g. --then done. Every move in the chain is checked before the person is asked; if any is not allowed, none is made.")
 	fs.StringVar(&o.spinOff, "spin-off", "", "After the move, also file a new feature issue with this `TITLE`, for work found along the way that this issue should not grow to include. The new issue's parent is this one, and it starts where a new feature starts. One line of at most 200 characters, with no control characters.")
 }
 
@@ -252,7 +254,7 @@ func commands() []command {
 			Name: "hook commit-msg", Group: groupChecks,
 			Synopsis: "FILE",
 			Summary:  "the commit check, run by .githooks/commit-msg",
-			About:    "Refuses a commit whose message has no `Role:` line in its last paragraph naming a known role, that changes a file outside that role's lane, or that adds anything that looks like a password or key. A `Role: person` commit that changes andon's settings (andon.yaml, andon/**, .githooks/**) also needs the person to type yes at a terminal; the hook then adds a `Person-Confirmed:` line, which the audit looks for. Git runs it on every commit through the hook init installs; you do not normally run it yourself.",
+			About:    "Refuses a commit whose message has no `Role:` line in its last paragraph naming a known role, that changes a file outside that role's lane, or that adds anything that looks like a password or key. A `Role: person` commit that changes andon's settings (andon.yaml, andon/**, .githooks/**) also needs the person to confirm it in a dialog or at a terminal, whatever person_confirm says; the hook then adds a `Person-Confirmed:` line, which the audit looks for. Git runs it on every commit through the hook init installs; you do not normally run it yourself.",
 			Args:     []argDoc{{"FILE", "The file holding the commit message, as git passes it to the commit-msg hook."}},
 			Env:      []string{"ANDON_BIN"},
 			Examples: []example{{"andon hook commit-msg .git/COMMIT_EDITMSG", "check a message against the staged files"}},
@@ -291,7 +293,7 @@ func commands() []command {
 		},
 		{
 			Name: "issue move", Group: groupIssues,
-			Synopsis: "N STATE --as ROLE [--evidence FILE | --reason TEXT | --spec ID] [--said WORDS] [--spin-off TITLE]",
+			Synopsis: "N STATE --as ROLE [--evidence FILE | --reason TEXT | --spec ID] [--said WORDS] [--then STATE] [--spin-off TITLE]",
 			Summary:  "move an issue to another state, handing over the evidence that move needs",
 			About: "Moves issue N from its current state to STATE. The move must be one the issue's workflow allows, made by the role whose turn it is, with the evidence that move needs; `andon guide` lists every move. Before an agent's move andon rechecks the issue's whole history; before some moves it also runs checks such as the red check. A refused move changes nothing and says why.\n\n" +
 				"Moving work backwards (rework) is capped per issue; past the cap the issue goes to needs-person. The person can move any issue to needs-person, and out of it to any state, with a reason.",

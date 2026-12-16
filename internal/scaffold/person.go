@@ -27,10 +27,36 @@ and go on. Several: ask which, proposing one. None: propose filing one.
 
 A move that belongs to the person (approving a spec, merging, anything in
 ` + "`needs-person`" + `) is theirs to decide. Say what is being decided and what you
+recommend, then run the move: andon asks them to approve it in a dialog.
+Where andon.yaml has ` + "`person_confirm: agent`" + `, make it only once they answer,
+relaying their exact words: ` + "`andon issue move <N> <state> --as person --said -`" + `,
+with their words on standard input. Never make it without their answer, and
+never reword it.
+`
+
+// PersonRuleV2 is the rule as andon v0.2.4 wrote it, which init offers to
+// replace with PersonRule.
+const PersonRuleV2 = PersonRuleHeading + `
+
+The person who owns this repo decides; you do everything else. Run every
+` + "`andon`" + ` and ` + "`git`" + ` command yourself, and never ask the person to run one
+you can run. Bring them only decisions: one at a time, in plain words, each
+with the answer you propose, which they accept or correct.
+
+The person speaks in plain words, not issue numbers. When they ask for
+something, work out whose step it is and run
+` + "`andon issue find --next <role> <their words>`" + `. One match: say which issue
+and go on. Several: ask which, proposing one. None: propose filing one.
+
+A move that belongs to the person (approving a spec, merging, anything in
+` + "`needs-person`" + `) is theirs to decide. Say what is being decided and what you
 recommend, and make the move only once they answer, relaying their exact
 words: ` + "`andon issue move <N> <state> --as person --said \"<their words>\"`" + `.
 Never make it without their answer, and never reword it.
 `
+
+// EarlierPersonRules are the rule's earlier versions, newest first.
+var EarlierPersonRules = []string{PersonRuleV2, PersonRuleV1}
 
 // PersonRuleV1 is the rule as andon v0.2.3 wrote it, which init offers to
 // replace with PersonRule.

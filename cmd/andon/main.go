@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"sort"
@@ -26,6 +28,7 @@ import (
 	"github.com/dvhthomas/andon/internal/branch"
 	"github.com/dvhthomas/andon/internal/check"
 	"github.com/dvhthomas/andon/internal/config"
+	"github.com/dvhthomas/andon/internal/confirm"
 	fctx "github.com/dvhthomas/andon/internal/context"
 	"github.com/dvhthomas/andon/internal/evidence"
 	"github.com/dvhthomas/andon/internal/gate"
@@ -230,7 +233,7 @@ Next:
   1. Read andon.yaml: every setting is explained there.
   2. Commit everything init wrote, yourself, in your own terminal: the commit
      message's last paragraph needs the line  Role: person  and the hook asks
-     you to type yes, because these are andon's settings. An agent
+     you to confirm, because these are andon's settings. An agent
      cannot make this commit. Commit only what init wrote: a commit that
      also changes code needs a Learned: line too (andon guide explains it).
   3. Run andon check, then andon gate. andon guide explains the rest.`)
@@ -392,18 +395,23 @@ func adoptionOffers(dir string) []offer {
 			},
 		})
 	}
-	if b, err := os.ReadFile(agents); err == nil && strings.Contains(string(b), scaffold.PersonRuleV1) {
+	for _, earlier := range scaffold.EarlierPersonRules {
+		b, err := os.ReadFile(agents)
+		if err != nil || !strings.Contains(string(b), earlier) {
+			continue
+		}
 		out = append(out, offer{
 			path: "AGENTS.md", line: scaffold.PersonRule, how: "replace the earlier section that starts \"" + scaffold.PersonRuleHeading + "\" with this",
-			question: "AGENTS.md has an earlier version of the section saying the person decides. Replace it with the current one, in which agents find issues from plain words and relay the person's answers?",
+			question: "AGENTS.md has an earlier version of the section saying the person decides. Replace it with the current one?",
 			apply: func() error {
 				now, err := os.ReadFile(agents) // as it is now, not when offered
 				if err != nil {
 					return err
 				}
-				return os.WriteFile(agents, []byte(strings.Replace(string(now), scaffold.PersonRuleV1, scaffold.PersonRule, 1)), 0o644)
+				return os.WriteFile(agents, []byte(strings.Replace(string(now), earlier, scaffold.PersonRule, 1)), 0o644)
 			},
 		})
+		break
 	}
 	if b, err := os.ReadFile(agents); err == nil && !strings.Contains(string(b), scaffold.PersonRuleHeading) {
 		out = append(out, offer{
@@ -993,12 +1001,13 @@ func cmdHook(args []string) error {
 	if len(settings) == 0 {
 		return nil
 	}
-	if err := confirmSettingsCommit(settings); err != nil {
+	how, err := confirmSettingsCommit(settings, cfg.Confirm())
+	if err != nil {
 		return err
 	}
 	// Mark the commit, so the audit can tell it from one that skipped this
 	// hook (git commit --no-verify).
-	_, err = gitOut(".", "interpret-trailers", "--in-place", "--if-exists", "replace", "--trailer", branch.ConfirmedTrailer+": at a terminal", args[0])
+	_, err = gitOut(".", "interpret-trailers", "--in-place", "--if-exists", "replace", "--trailer", branch.ConfirmedTrailer+": "+how, args[0])
 	return err
 }
 
@@ -1401,6 +1410,9 @@ func issueMove(s tracker.Backend, args []string) error {
 	if o.said != "" && o.as != "person" {
 		return callErr("issue move", "--said relays the person's words, so it goes only with --as person; a role's move needs none")
 	}
+	if len(o.then) > 0 && o.as != "person" {
+		return callErr("issue move", "--then chains the person's own moves under one confirmation, so it goes only with --as person; an agent makes one move at a time")
+	}
 	if o.said == "-" && o.reason == "-" {
 		return callErr("issue move", "only one of --said and --reason can read standard input; give the other as text")
 	}
@@ -1429,69 +1441,34 @@ func issueMove(s tracker.Backend, args []string) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case o.said != "":
-		p.Said = o.said
-	case *as == "person":
-		if p.ActedFor, err = confirmPerson(id); err != nil {
-			return err
-		}
-	}
 	w, err := workflowOf(current)
 	if err != nil {
 		return err
 	}
-	var checks []string
-	if e, err := w.Edge(current.State, to); err == nil {
-		checks = e.Checks
-	}
-	if slices.Contains(checks, tracker.CheckSpecIDsUnique) {
-		if cfg, err := load(); err == nil {
-			if c := specCollisions(cfg); len(c) > 0 {
-				for _, p := range c {
-					fmt.Println(p)
-				}
-				return fmt.Errorf("spec IDs collide with another open branch")
-			}
-		}
-	}
-	if err := branchChecks(current, checks); err != nil {
+	targets := append([]string{to}, o.then...)
+	if err := chainAllowed(current, w, targets, *as, p); err != nil {
 		return err
 	}
-	var redEvent *tracker.Event
-	if slices.Contains(checks, tracker.CheckRed) {
-		cfg, err := load()
-		if err != nil {
+	mode := "dialog"
+	if cfg, err := load(); err == nil {
+		mode = cfg.Confirm()
+	}
+	switch {
+	case o.said != "" && mode != "agent":
+		return fmt.Errorf("this repo's andon.yaml has person_confirm: %s, so relayed words (--said) cannot make the person's move: that needs person_confirm: agent, which only the person sets. Ask the person to confirm the move themselves", mode)
+	case o.said != "":
+		p.Said = o.said
+	case *as == "person":
+		if p.ActedFor, err = confirmPerson(moveQuestion(current, targets), mode); err != nil {
 			return err
 		}
-		e, err := redCheck(cfg, current.State)
-		if err != nil {
+	}
+	var is tracker.Issue
+	for _, t := range targets {
+		if is, err = moveStep(s, id, t, *as, p, w); err != nil {
 			return err
 		}
-		redEvent = &e
 	}
-	cur, _ := gitOut(".", "rev-parse", "--abbrev-ref", "HEAD")
-	var note string
-	is, err := s.Update(id, func(is tracker.Issue) (tracker.Issue, error) {
-		if redEvent != nil {
-			is.History = append(is.History, *redEvent)
-		}
-		next, n, err := tracker.Move(is, w, to, *as, p, time.Now().UTC())
-		note = n
-		if err == nil && next.Branch == "" && to == w.BuildState && cur != "" && cur != "HEAD" {
-			if cfg, cerr := load(); cerr == nil && cur != cfg.Main {
-				next.Branch = cur
-			}
-		}
-		return next, err
-	})
-	if err != nil {
-		return err
-	}
-	if note != "" {
-		fmt.Println(note)
-	}
-	printIssue(is, false)
 	if *spinOff != "" {
 		warnSimilar(s, is.Repo, *spinOff)
 		cfg, err := load()
@@ -1517,6 +1494,89 @@ func issueMove(s tracker.Backend, args []string) error {
 		printIssue(child, false)
 	}
 	return nil
+}
+
+// moveStep makes one move of issue id to state to, after running the checks
+// that move needs.
+func moveStep(s tracker.Backend, id int, to, as string, p tracker.Proof, w tracker.Workflow) (tracker.Issue, error) {
+	var checks []string
+	current, err := s.Get(id)
+	if err != nil {
+		return tracker.Issue{}, err
+	}
+	if e, err := w.Edge(current.State, to); err == nil {
+		checks = e.Checks
+	}
+	if slices.Contains(checks, tracker.CheckSpecIDsUnique) {
+		if cfg, err := load(); err == nil {
+			if c := specCollisions(cfg); len(c) > 0 {
+				for _, p := range c {
+					fmt.Println(p)
+				}
+				return tracker.Issue{}, fmt.Errorf("spec IDs collide with another open branch")
+			}
+		}
+	}
+	if err := branchChecks(current, checks); err != nil {
+		return tracker.Issue{}, err
+	}
+	var redEvent *tracker.Event
+	if slices.Contains(checks, tracker.CheckRed) {
+		cfg, err := load()
+		if err != nil {
+			return tracker.Issue{}, err
+		}
+		e, err := redCheck(cfg, current.State)
+		if err != nil {
+			return tracker.Issue{}, err
+		}
+		redEvent = &e
+	}
+	cur, _ := gitOut(".", "rev-parse", "--abbrev-ref", "HEAD")
+	var note string
+	is, err := s.Update(id, func(is tracker.Issue) (tracker.Issue, error) {
+		if redEvent != nil {
+			is.History = append(is.History, *redEvent)
+		}
+		next, n, err := tracker.Move(is, w, to, as, p, time.Now().UTC())
+		note = n
+		if err == nil && next.Branch == "" && to == w.BuildState && cur != "" && cur != "HEAD" {
+			if cfg, cerr := load(); cerr == nil && cur != cfg.Main {
+				next.Branch = cur
+			}
+		}
+		return next, err
+	})
+	if err != nil {
+		return tracker.Issue{}, err
+	}
+	if note != "" {
+		fmt.Println(note)
+	}
+	printIssue(is, false)
+	return is, nil
+}
+
+// chainAllowed checks, without changing anything, that the issue can make
+// each move in targets in turn, so a chain is refused whole before the
+// person is asked.
+func chainAllowed(is tracker.Issue, w tracker.Workflow, targets []string, as string, p tracker.Proof) error {
+	for _, t := range targets {
+		next, _, err := tracker.Move(is, w, t, as, p, time.Now().UTC())
+		if err != nil {
+			if len(targets) > 1 {
+				return fmt.Errorf("the chain %s → %s is refused, and nothing changed: %w", is.State, strings.Join(targets, " → "), err)
+			}
+			return err
+		}
+		is = next
+	}
+	return nil
+}
+
+// moveQuestion names a person's move, or chain of moves, in plain words.
+func moveQuestion(is tracker.Issue, targets []string) string {
+	return fmt.Sprintf("As the person: move #%d “%s” from %s to %s. Approve?", is.ID, is.Title, is.State, strings.Join(targets, ", then "))
 }
 
 // branchChecks runs the checks a move lists that look at the branch: its
@@ -1559,9 +1619,12 @@ func branchChecks(is tracker.Issue, checks []string) error {
 
 var ttyPath = "/dev/tty"
 
-// confirmPerson: a person move needs a person at a terminal, or an explicit,
-// recorded statement that an agent is acting for them.
-func confirmPerson(id int) (string, error) {
+// confirmPerson asks the person to confirm their move, as the repo's
+// person_confirm says: a dialog, falling back to the terminal, or the
+// terminal alone. question names the move. ANDON_ACT_FOR_PERSON stands in
+// for the person only when andon itself is tested; its reason is returned to
+// be recorded.
+func confirmPerson(question, mode string) (string, error) {
 	if why := os.Getenv("ANDON_ACT_FOR_PERSON"); why != "" {
 		why, err := text.Clean("ANDON_ACT_FOR_PERSON", why, text.MaxWords, false)
 		if err != nil {
@@ -1572,14 +1635,52 @@ func confirmPerson(id int) (string, error) {
 		}
 		return why, nil
 	}
-	typed, err := askAtTerminal(fmt.Sprintf("You are moving #%d as the person. Type %d to confirm: ", id, id))
+	how, err := askPerson(question, mode)
 	if errors.Is(err, errNoTerminal) {
-		return "", fmt.Errorf("a person move needs a person at a terminal; this process has none. The person runs this same command in their own terminal and confirms by typing the issue number. An agent stops here and asks the person to run it; ANDON_ACT_FOR_PERSON is only for testing andon itself, with no person involved")
+		return "", fmt.Errorf("a person move needs the person to confirm it, and there is no dialog to show it in and no terminal to ask at. The person runs this same command in their own terminal; an agent stops here and asks them, or, in a repo with person_confirm: agent, relays their answer with --said")
 	}
-	if err != nil || typed != strconv.Itoa(id) {
-		return "", fmt.Errorf("not confirmed")
+	if err != nil {
+		return "", err
 	}
+	trace.Printf("person move confirmed %s", how)
 	return "", nil
+}
+
+// askPerson asks question and says how it was confirmed: "in a dialog" or
+// "at a terminal". With mode terminal, no dialog is tried.
+func askPerson(question, mode string) (string, error) {
+	if mode != "terminal" {
+		switch askDialog(question) {
+		case confirm.Approved:
+			return "in a dialog", nil
+		case confirm.Declined:
+			return "", errors.New("not confirmed: the dialog was cancelled or not answered; nothing changed")
+		}
+	}
+	typed, err := askAtTerminal(question + " Type yes to confirm: ")
+	if err != nil {
+		return "", err
+	}
+	if !affirmed(typed) {
+		return "", errors.New("not confirmed; nothing changed")
+	}
+	return "at a terminal", nil
+}
+
+// affirmed is the one word every andon prompt takes: yes, or y.
+func affirmed(typed string) bool {
+	t := strings.ToLower(strings.TrimSpace(typed))
+	return t == "yes" || t == "y"
+}
+
+// dialogTimeout is how long a dialog waits for the person.
+const dialogTimeout = 5 * time.Minute
+
+// askDialog shows question in the system's own dialog. Tests replace it.
+var askDialog = func(question string) confirm.Answer {
+	ctx, cancel := context.WithTimeout(context.Background(), dialogTimeout)
+	defer cancel()
+	return confirm.Ask(ctx, confirm.System(runtime.GOOS), question, confirm.Run)
 }
 
 var errNoTerminal = errors.New("no terminal")
@@ -1604,19 +1705,23 @@ var askAtTerminal = func(question string) (string, error) {
 	return typed, nil
 }
 
-// confirmSettingsCommit: a person commit that changes andon's own
-// settings needs the person to confirm it at a terminal. There is no
-// variable to get past this: an agent claiming to be the person is exactly
-// what it stops.
-func confirmSettingsCommit(files []string) error {
-	typed, err := askAtTerminal(fmt.Sprintf("This commit, as the person, changes andon's own settings: %s. Agents never make this commit. Type yes to confirm: ", strings.Join(files, ", ")))
+// confirmSettingsCommit: a person commit that changes andon's own settings
+// needs the person to confirm it, in a dialog or at a terminal, whatever
+// person_confirm says: with agent, an agent could otherwise switch that
+// setting on for itself. Nothing lets an agent past this. It says how it
+// was confirmed.
+func confirmSettingsCommit(files []string, mode string) (string, error) {
+	if mode == "agent" {
+		mode = "dialog"
+	}
+	how, err := askPerson(fmt.Sprintf("As the person: commit this change to andon's own settings (%s)? Agents never make this commit.", strings.Join(files, ", ")), mode)
 	if errors.Is(err, errNoTerminal) {
-		return fmt.Errorf("a commit marked `Role: person` that changes andon's settings (%s) needs the person to confirm it at a terminal; this process has none. The person makes this commit in their own terminal. An agent stops here and asks the person; nothing lets an agent past this", strings.Join(files, ", "))
+		return "", fmt.Errorf("a commit marked `Role: person` that changes andon's settings (%s) needs the person to confirm it, and there is no dialog to show it in and no terminal to ask at. The person makes this commit themselves; an agent stops here and asks them. Nothing lets an agent past this", strings.Join(files, ", "))
 	}
-	if err != nil || typed != "yes" {
-		return fmt.Errorf("not confirmed; nothing was committed")
+	if err != nil {
+		return "", fmt.Errorf("%w; nothing was committed", err)
 	}
-	return nil
+	return how, nil
 }
 
 // proof turns flags into evidence, verifying what can be verified: a gate

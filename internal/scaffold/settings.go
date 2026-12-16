@@ -110,6 +110,24 @@ func settings(cfg config.Config) []byte {
 		line("# failure_line: \"\"")
 	}
 	line("")
+	line("# How the person confirms their own moves (approving a spec, merging):")
+	line("#   dialog    a dialog from the system's own tool (osascript, zenity or")
+	line("#             kdialog, PowerShell) asks them to approve; with none, the")
+	line("#             terminal asks. The default.")
+	line("#   terminal  the terminal asks; they type yes.")
+	line("#   agent     as dialog, and an agent may also make the move with the")
+	line("#             person's own words from its chat with them (--said).")
+	line("#             With agent, andon can no longer tell the person from an")
+	line("#             agent: a lying agent can forge the words, and the record")
+	line("#             only shows that it did. A dialog is a speed bump too: an")
+	line("#             agent that can click the screen can click it.")
+	line("# Committing a change to this file always needs the dialog or terminal.")
+	if cfg.PersonConfirm != "" {
+		line("person_confirm: %s", q(cfg.PersonConfirm))
+	} else {
+		line("# person_confirm: dialog")
+	}
+	line("")
 	line("# The standing spec: what the product must do today, one item per heading.")
 	line("spec: %s", q(cfg.Spec))
 	line("")

@@ -465,12 +465,31 @@ time the issue enters building, including when the person sends it back.
 Only a person moves an issue out of `needs-person`, and gives a reason.
 
 ### I-PERSON-01 Person moves need a person
-A person move needs one of: an interactive terminal and the typed issue
-number; the person's own words, relayed by the agent they said them to
-(`--said`); or, only when testing andon itself, an ANDON_ACT_FOR_PERSON
-reason. Relayed words and testing reasons are recorded on the event and shown
-wherever the move is shown. Relayed words are a record, not a proof of who
-spoke: an agent that lies can still forge them, and the record shows it did.
+A person move needs the person to confirm it, the way andon.yaml's
+`person_confirm` says:
+
+- `dialog` (the default): a dialog raised by the system's own tool
+  (osascript on macOS; zenity or kdialog on Linux with a display; PowerShell
+  on Windows) names the move and asks the person to approve or cancel. With
+  no such tool, or no display, andon asks at the terminal instead.
+- `terminal`: andon asks at the terminal.
+- `agent`: as `dialog`, and an agent may also make the move with the
+  person's own words, relayed from its conversation with them (`--said`).
+
+At the terminal the answer is one word, yes (or y), for every prompt andon
+makes. `--said` in a repo whose setting is not `agent` is refused. Only when
+testing andon itself, an ANDON_ACT_FOR_PERSON reason stands in for the
+person. Relayed words and testing reasons are recorded on the event and shown
+wherever the move is shown. None of these proves who answered: relayed words
+are a record an agent that lies can forge, and an agent that can click the
+screen can click a dialog. A dialog is a speed bump; the terminal and the
+record are what a person can check.
+
+### B-GRAPH-10 One confirmation covers a chain of person moves
+`andon issue move N STATE --as person --then STATE2 [--then STATE3]` makes
+the moves in order with one confirmation, each with the same evidence. andon
+checks that every move in the chain is allowed before it asks; a chain with a
+move that is not allowed is refused whole, and nothing changes.
 
 ### I-INPUT-01 Free text andon records is bounded and inert
 The person's relayed words (`--said`), reasons (`--reason`,
@@ -487,11 +506,19 @@ terminal shows it on one line.
 
 ### I-PERSON-02 Person commits to andon's settings need a person
 A commit marked `Role: person` that changes andon.yaml, andon.json,
-andon/** or .githooks/** needs the person to type yes at a terminal; no
-variable gets an agent past it. The hook marks the commit
+andon/** or .githooks/** needs the person to confirm it, in a dialog or at
+the terminal, as for a person move; `person_confirm: agent` never applies
+here, and no variable gets an agent past it, so an agent cannot switch the
+setting on for itself. The hook marks the commit
 `Person-Confirmed:`, and the audit reports every person commit to those files
 since adoption without the mark: one that skipped the hook, or was amended
 with nothing new staged (git does not tell the hook it is an amend).
+
+### I-INPUT-02 A confirmation dialog shows its question as data
+The question in a confirmation dialog, which names the issue's title, is
+handed to the system's tool as an argument or variable, never as part of the
+script it runs, so no title can make the tool do anything but ask. It is one
+line of at most 300 characters.
 
 ### I-FAST-01 A command's cost does not grow with the repo
 Each command starts the same number of git processes however many files and

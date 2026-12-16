@@ -22,7 +22,7 @@ func TestAPersonMoveWithoutATerminalIsRefused(t *testing.T) {
 	old := ttyPath
 	ttyPath = "/nonexistent/tty"
 	defer func() { ttyPath = old }()
-	if _, err := confirmPerson(1); err == nil || !strings.Contains(err.Error(), "needs a person at a terminal") {
+	if _, err := confirmPerson("As the person: move #1?", "dialog"); err == nil || !strings.Contains(err.Error(), "no dialog to show it in and no terminal") {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -30,11 +30,11 @@ func TestAPersonMoveWithoutATerminalIsRefused(t *testing.T) {
 // spec: I-PERSON-01
 func TestActingForThePersonIsExplicitAndRecorded(t *testing.T) {
 	t.Setenv("ANDON_ACT_FOR_PERSON", "lab")
-	if _, err := confirmPerson(1); err == nil {
+	if _, err := confirmPerson("As the person: move #1?", "dialog"); err == nil {
 		t.Fatal("a one-word reason was accepted")
 	}
 	t.Setenv("ANDON_ACT_FOR_PERSON", "a lab run that needs the full flow")
-	why, err := confirmPerson(1)
+	why, err := confirmPerson("As the person: move #1?", "dialog")
 	if err != nil || why == "" {
 		t.Fatalf("why=%q err=%v", why, err)
 	}
@@ -833,6 +833,7 @@ func TestInitInstallsASkillOnlyWhenAsked(t *testing.T) {
 // spec: I-PERSON-01
 func TestThePersonsWordsRelayedFromChatMakeTheirMove(t *testing.T) {
 	labRepo(t)
+	personConfirm(t, "agent")
 	t.Setenv("ANDON_TRACKER", t.TempDir())
 	t.Setenv("ANDON_ACT_FOR_PERSON", "")
 	defer func(p string) { ttyPath = p }(ttyPath)
@@ -898,15 +899,17 @@ func TestAnEarlierPersonRuleIsOfferedTheCurrentOne(t *testing.T) {
 	dir := t.TempDir()
 	mustGit(t, dir, "init", "-q", "-b", "main")
 	chdir(t, dir)
-	mustWrite(t, "AGENTS.md", "# mine\n\n"+scaffold.PersonRuleV1+"\n## After\n")
-	for range 2 {
-		if err := cmdInit([]string{"--name", "x", "--gate", "true", "--yes"}); err != nil {
-			t.Fatal(err)
+	for _, earlier := range scaffold.EarlierPersonRules {
+		mustWrite(t, "AGENTS.md", "# mine\n\n"+earlier+"\n## After\n")
+		for range 2 {
+			if err := cmdInit([]string{"--name", "x", "--gate", "true", "--yes"}); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	agents, _ := os.ReadFile("AGENTS.md")
-	if strings.Contains(string(agents), scaffold.PersonRuleV1) || strings.Count(string(agents), scaffold.PersonRule) != 1 || strings.Index(string(agents), scaffold.PersonRule) > strings.Index(string(agents), "## After") {
-		t.Fatalf("the earlier rule was not replaced in place, once:\n%s", agents)
+		agents, _ := os.ReadFile("AGENTS.md")
+		if strings.Contains(string(agents), earlier) || strings.Count(string(agents), scaffold.PersonRule) != 1 || strings.Index(string(agents), scaffold.PersonRule) > strings.Index(string(agents), "## After") {
+			t.Fatalf("the earlier rule was not replaced in place, once:\n%s", agents)
+		}
 	}
 }
 
@@ -930,6 +933,7 @@ func withStdin(t *testing.T, s string, fn func() error) error {
 // spec: I-INPUT-01
 func TestFreeTextIsCheckedBeforeAnythingIsRecorded(t *testing.T) {
 	labRepo(t)
+	personConfirm(t, "agent")
 	t.Setenv("ANDON_TRACKER", t.TempDir())
 	t.Setenv("ANDON_ACT_FOR_PERSON", "")
 	defer func(p string) { ttyPath = p }(ttyPath)
@@ -1003,7 +1007,7 @@ func TestReasonsTitlesAndTheTestingVariableAreCheckedToo(t *testing.T) {
 		t.Errorf("a reason with an escape: %v", err)
 	}
 	t.Setenv("ANDON_ACT_FOR_PERSON", "lab run \x1b[31m red")
-	if _, err := confirmPerson(1); err == nil || !strings.Contains(err.Error(), "ANDON_ACT_FOR_PERSON") {
+	if _, err := confirmPerson("As the person: move #1?", "dialog"); err == nil || !strings.Contains(err.Error(), "ANDON_ACT_FOR_PERSON") {
 		t.Errorf("the testing variable with an escape: %v", err)
 	}
 	t.Setenv("ANDON_ACT_FOR_PERSON", "lab test arranges the issue")
