@@ -68,7 +68,7 @@ func (o *initOpts) define(fs *flag.FlagSet) {
 type baseOpts struct{ base string }
 
 func (o *baseOpts) define(fs *flag.FlagSet) {
-	fs.StringVar(&o.base, "base", "", "The git `REV` (a commit, branch or tag) the branch is compared against. Default: where the branch left the main branch (their merge-base), or, on the main branch itself, the commit the repo adopted andon at.")
+	fs.StringVar(&o.base, "base", "", "The git `REV` (a commit, branch or tag) the branch is compared against. Default: the newest of where the branch left the main branch (its merge-base with the local main and with origin's copy, so a local main that was never pulled does not matter) and the commit the repo adopted andon at, when the branch contains it; on the main branch itself, the adoption commit.")
 }
 
 type gateOpts struct {
@@ -121,7 +121,7 @@ func (o *moveOpts) define(fs *flag.FlagSet) {
 type briefOpts struct{ dir string }
 
 func (o *briefOpts) define(fs *flag.FlagSet) {
-	fs.StringVar(&o.dir, "dir", "", "The checkout `DIR` the agent will work in, printed in the brief and used to read the repo's role instructions. Default: the worktree where the issue's branch is checked out, else the repo's main checkout.")
+	fs.StringVar(&o.dir, "dir", "", "The checkout `DIR` the agent will work in, printed in the brief and used to read the repo's role instructions. Default: the worktree where the issue's branch is checked out, else the checkout this command runs in when it belongs to the issue's repo (so a brief asked from a worktree sends the agent there), else the repo's main checkout.")
 }
 
 func commands() []command {

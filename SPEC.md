@@ -119,7 +119,7 @@ that still lists `implementation` or `tests` patterns loads; they are unused.
 
 ### B-RED-01 Tests fail without the code before building ends
 building → verifying and reviewing → merge-ready are refused unless the
-branch's tests, laid over the merge-base with main, make the repo's `red`
+branch's tests, laid over the point where the branch left main (B-BRANCH-08), make the repo's `red`
 commands (default: the gate) exit with a failure there. The tests are the code
 files of the branch's first commit that changes code, which holds the failing
 tests on their own, and of every tester commit; a first code commit that also
@@ -154,7 +154,15 @@ learned declaration is `none`.
 
 ### B-BRANCH-04 History before adoption is not judged
 `andon init` on an existing repo records the adoption commit; the branch
-rules compare against the merge-base with main, or the adoption commit.
+rules compare against the point where the branch left main (B-BRANCH-08), or
+the adoption commit.
+
+### B-BRANCH-08 A branch is measured from its newest starting point
+Without `--base`, the branch rules start from the newest of: the merge-base
+with the local main branch, the merge-base with origin's copy of it, and the
+adoption commit when the branch contains it. A local main that was never
+pulled, or a branch that itself adopted andon, does not put older commits
+under the branch's rules.
 
 ### B-BRANCH-07 A lesson that is a rule is named as a proven spec item
 `Learned:` may name a spec item ID instead of a path, when what the change
@@ -265,6 +273,12 @@ checkout that has it, and says to switch to it when that checkout is on
 another branch. When it has none, the brief
 says so and tells the agent not to commit to the main branch but to stop and
 ask the person for one.
+
+### B-BRIEF-02 A brief asked from a worktree sends the agent there
+When no checkout has the issue's branch, the brief sends the agent to the
+worktree it was asked from, not the repo's main checkout, which other work
+shares. When git there does not use the repo's `.githooks`, the brief says
+which folder it uses, where that is set, and the one command that fixes it.
 
 ### B-TRACK-01 Issues can live on GitHub, written only by andon
 With `tracker: github:OWNER/REPO` in andon.yaml (or the same in

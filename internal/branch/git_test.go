@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/dvhthomas/andon/internal/check"
@@ -128,5 +129,52 @@ func TestACleanRebaseIsMechanicalAndAConflictLeavesTheBranchAsItWas(t *testing.T
 	}
 	if st := gitRun(t, dir, "status", "--porcelain"); st != "" {
 		t.Errorf("a refused rebase left the tree dirty:\n%s", st)
+	}
+}
+
+// spec: B-BRANCH-08
+func TestABranchIsMeasuredFromOriginsMainWhenTheLocalOneIsBehind(t *testing.T) {
+	dir := newRepo(t)
+	commitAll(t, dir, map[string]string{"a.go": "1"})
+	// origin's main moved on; this clone's local main was never pulled.
+	gitRun(t, dir, "checkout", "-q", "-b", "upstream")
+	for i := range 3 {
+		commitAll(t, dir, map[string]string{"a.go": strconv.Itoa(i + 2)})
+	}
+	newest := commitAll(t, dir, map[string]string{"b.go": "1"})
+	gitRun(t, dir, "update-ref", "refs/remotes/origin/main", newest)
+	gitRun(t, dir, "checkout", "-q", "-b", "feat")
+	commitAll(t, dir, map[string]string{"c.go": "1"})
+
+	base, err := Base(dir, "", "main", "")
+	if err != nil || base != newest {
+		t.Fatalf("base = %q, want origin's main %q (err %v)", base, newest, err)
+	}
+	commits, _ := Read(dir, base)
+	if len(commits) != 1 {
+		t.Fatalf("%d commits judged, want only the branch's 1", len(commits))
+	}
+}
+
+// spec: B-BRANCH-08
+func TestABranchThatAdoptedAndonIsMeasuredFromTheAdoption(t *testing.T) {
+	dir := newRepo(t)
+	commitAll(t, dir, map[string]string{"a.go": "1"})
+	gitRun(t, dir, "checkout", "-q", "-b", "feat")
+	commitAll(t, dir, map[string]string{"a.go": "2"}) // before adoption: no Role line
+	adopted := commitAll(t, dir, map[string]string{"andon.yaml": "name: x\n"})
+	commitAll(t, dir, map[string]string{"c.go": "1"})
+
+	base, _ := Base(dir, "", "main", adopted)
+	if base != adopted {
+		t.Fatalf("base = %q, want the adoption commit %q", base, adopted)
+	}
+	// An adoption commit this branch does not contain changes nothing.
+	gitRun(t, dir, "checkout", "-q", "main")
+	gitRun(t, dir, "checkout", "-q", "-b", "other")
+	commitAll(t, dir, map[string]string{"d.go": "1"})
+	main := trim(gitRun(t, dir, "rev-parse", "main"))
+	if base, _ := Base(dir, "", "main", adopted); base != main {
+		t.Fatalf("base = %q, want main %q", base, main)
 	}
 }

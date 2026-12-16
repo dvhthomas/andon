@@ -191,10 +191,11 @@ func (e revEntry) Type() fs.FileMode          { return 0 }
 func (e revEntry) Info() (fs.FileInfo, error) { return revInfo{string(e), 0}, nil }
 
 // Base resolves what a branch is compared against: an explicit base, else
-// the merge-base with the main branch, else the commit the repo adopted
-// andon at (so history from before adoption is not judged), else "" for
-// all history. When HEAD is the main branch itself, the adoption commit is
-// used.
+// where the branch left main (ForkPoint), else, on main itself, the commit
+// the repo adopted andon at (so history from before adoption is not
+// judged), else "" for all history. When the branch itself contains the
+// adoption commit, the later of the two is used: commits from before
+// adoption are not judged on any branch.
 func Base(dir, explicit, mainBranch, adoptedAt string) (string, error) {
 	if explicit != "" {
 		return explicit, nil
@@ -203,17 +204,48 @@ func Base(dir, explicit, mainBranch, adoptedAt string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if mb, err := git(dir, "merge-base", "HEAD", mainBranch); err == nil && strings.TrimSpace(mb) != strings.TrimSpace(head) {
-		return strings.TrimSpace(mb), nil
+	fork := ForkPoint(dir, "HEAD", mainBranch)
+	if fork == "" || fork == strings.TrimSpace(head) {
+		return adoptedAt, nil
 	}
-	return adoptedAt, nil
+	if adoptedAt != "" && Contains(dir, adoptedAt) && isAncestor(dir, fork, adoptedAt) {
+		return adoptedAt, nil
+	}
+	return fork, nil
+}
+
+// ForkPoint is where rev left the main branch: the newest of its
+// merge-bases with the local main and with origin's copy of main. A local
+// main that was never pulled is often far behind; measured from it alone,
+// every commit merged on origin since would count as the branch's own.
+// It is "" when neither is known.
+func ForkPoint(dir, rev, mainBranch string) string {
+	var newest string
+	for _, ref := range []string{mainBranch, mainBranch + "@{upstream}", "refs/remotes/origin/" + mainBranch} {
+		if _, err := git(dir, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+			continue
+		}
+		mb, err := git(dir, "merge-base", rev, ref)
+		if err != nil {
+			continue
+		}
+		if mb = strings.TrimSpace(mb); newest == "" || isAncestor(dir, newest, mb) {
+			newest = mb
+		}
+	}
+	return newest
+}
+
+// isAncestor reports whether a is an ancestor of b (or the same commit).
+func isAncestor(dir, a, b string) bool {
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", a, b)
+	cmd.Dir = dir
+	return trace.Run(cmd) == nil
 }
 
 // Contains reports whether HEAD contains rev (the branch is up to date with it).
 func Contains(dir, rev string) bool {
-	cmd := exec.Command("git", "merge-base", "--is-ancestor", rev, "HEAD")
-	cmd.Dir = dir
-	return trace.Run(cmd) == nil
+	return isAncestor(dir, rev, "HEAD")
 }
 
 // ChangedFiles lists files that differ between base and the tip of ref.

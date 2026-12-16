@@ -583,3 +583,51 @@ func TestAnEmptyTrackerSaysSoAndWhereItLooked(t *testing.T) {
 		t.Errorf("an empty tracker should say it is empty, where it looked, and how to file one; got %q", out)
 	}
 }
+
+// spec: B-BRIEF-02
+func TestABriefSendsTheAgentToTheWorktreeItWasAskedFrom(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	s, err := store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab, _ := os.Getwd()
+	is, err := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: lab, State: "proposed"}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(t.TempDir(), "task-wt")
+	mustGit(t, ".", "worktree", "add", "-q", "-b", "claude/task", wt)
+	wt = resolve(wt)
+	mustGit(t, ".", "config", "extensions.worktreeConfig", "true")
+	chdir(t, wt)
+	mustGit(t, ".", "config", "--worktree", "core.hooksPath", "/somewhere/else")
+
+	out := captureStdout(t, func() error { return issueBrief(s, []string{strconv.Itoa(is.ID)}) })
+	if !strings.Contains(out, "Work in: "+wt+"\n") {
+		t.Errorf("asked from a worktree, the brief sends the agent elsewhere (want %s):\n%s", wt, out)
+	}
+	if !strings.Contains(out, "/somewhere/else") || !strings.Contains(out, "git config --worktree core.hooksPath .githooks") {
+		t.Errorf("the brief does not say the git hooks are not active there, or how to fix it:\n%s", out)
+	}
+	mustGit(t, ".", "config", "--worktree", "core.hooksPath", ".githooks")
+	out = captureStdout(t, func() error { return issueBrief(s, []string{strconv.Itoa(is.ID)}) })
+	if strings.Contains(out, "core.hooksPath") {
+		t.Errorf("the brief warns about hooks that are active:\n%s", out)
+	}
+}
+
+// spec: B-CLI-02
+func TestABranchFindingsHintNamesTheCommand(t *testing.T) {
+	labRepo(t)
+	got, code := say(t, "branch")
+	if code != exitFailed {
+		t.Fatalf("exit %d, want %d:\n%s", code, exitFailed, got)
+	}
+	if !strings.Contains(got, "`andon branch --help`") || strings.Contains(got, "`andon branch (") {
+		t.Errorf("the hint should name `andon branch --help`:\n%s", got)
+	}
+}

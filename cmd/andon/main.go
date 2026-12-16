@@ -195,8 +195,8 @@ func cmdInit(args []string) error {
 	if _, err := gitOut(".", "config", "core.hooksPath", ".githooks"); err != nil {
 		return err
 	}
-	if active := activeHooks(); active != ".githooks" {
-		fmt.Printf("git hooks: NOT active here: git uses core.hooksPath=%s, set by this worktree's own config, which wins over the one init wrote; andon's commit check will not run until you run:\n    git config --worktree core.hooksPath .githooks\n", active)
+	if warning := hooksWarning("."); warning != "" {
+		fmt.Print(warning)
 	} else {
 		fmt.Println("git hooks: core.hooksPath=.githooks")
 	}
@@ -226,22 +226,35 @@ Next:
 // where its instructions are.
 const briefLine = "If you were given an issue number, run `andon issue brief <N>` and follow it before anything else. `andon guide` explains the whole process."
 
-// proposedSettings fills each setting the person did not give with what the
-// repo shows, prints them with the evidence, and asks before going on. A
-// setting the repo gives no evidence for must be given as a flag.
-// activeHooks is the hooks folder git really uses here, relative to the
-// repo's top when it is inside it: a worktree's own config can override the
-// one init writes.
-func activeHooks() string {
-	got, err := gitOut(".", "config", "--get", "core.hooksPath")
-	if err != nil {
-		return "(none)"
+// hooksWarning says, when git in dir does not use the repo's .githooks
+// folder, which folder it uses, where that setting comes from, and the one
+// command that fixes it; "" when the hooks are active. A worktree's own
+// config can override the one init writes, and a worktree is where agents
+// usually work, so this is said wherever an agent is sent.
+func hooksWarning(dir string) string {
+	got, err := gitOut(dir, "config", "--show-scope", "--get", "core.hooksPath")
+	scope, path, _ := strings.Cut(got, "\t")
+	if err == nil && filepath.ToSlash(filepath.Clean(path)) == ".githooks" {
+		return ""
 	}
-	top, _ := os.Getwd()
-	if rel, err := filepath.Rel(top, got); err == nil && filepath.IsAbs(got) {
-		got = rel
+	if top, err := gitOut(dir, "rev-parse", "--show-toplevel"); err == nil && filepath.IsAbs(path) {
+		if rel, err := filepath.Rel(top, path); err == nil && rel == ".githooks" {
+			return ""
+		}
 	}
-	return filepath.ToSlash(filepath.Clean(got))
+	used, fix := "git uses no hooks folder (core.hooksPath is not set)", "git config core.hooksPath .githooks"
+	if err == nil {
+		used = fmt.Sprintf("git uses core.hooksPath=%s, set in its %s config", path, scope)
+		if scope == "worktree" {
+			used += ", which wins over the repo's"
+			fix = "git config --worktree core.hooksPath .githooks"
+		}
+	}
+	where := "in " + dir
+	if dir == "." {
+		where = "here"
+	}
+	return fmt.Sprintf("git hooks: NOT active %s: %s; andon's commit check will not run until you run, there:\n    %s\n", where, used, fix)
 }
 
 // gitFacts are what init reads from git to propose the name, main branch
@@ -265,6 +278,9 @@ func readGitFacts() gitFacts {
 	return g
 }
 
+// proposedSettings fills each setting the person did not give with what the
+// repo shows, prints them with the evidence, and asks before going on. A
+// setting the repo gives no evidence for must be given as a flag.
 func proposedSettings(opts initOpts) (scaffold.Options, error) {
 	o := scaffold.Options{Name: opts.name, Main: opts.main, Gate: opts.gate, Red: opts.red}
 	listed, _ := gitOut(".", "ls-files", "--cached", "--others", "--exclude-standard")
@@ -420,8 +436,14 @@ func load() (config.Config, error) {
 }
 
 func report(name string, problems []check.Problem) error {
+	return reportScoped(name, "", problems)
+}
+
+// reportScoped is report with scope added after the command's name in the
+// summary line, never in the command the hint names.
+func reportScoped(name, scope string, problems []check.Problem) error {
 	if len(problems) == 0 {
-		fmt.Printf("%s: ok\n", name)
+		fmt.Printf("%s%s: ok\n", name, scope)
 		return nil
 	}
 	rules := map[string]int{}
@@ -437,7 +459,7 @@ func report(name string, problems []check.Problem) error {
 	if len(problems) == 1 {
 		noun = "problem"
 	}
-	return withHint(fmt.Errorf("%s: %d %s (%s)", name, len(problems), noun, strings.Join(counts, ", ")),
+	return withHint(fmt.Errorf("%s%s: %d %s (%s)", name, scope, len(problems), noun, strings.Join(counts, ", ")),
 		fmt.Sprintf("each line above is RULE: WHERE: WHAT TO CHANGE; `andon %s --help` explains every rule", name))
 }
 
@@ -592,7 +614,7 @@ func cmdBranch(args []string) error {
 			fmt.Println("note: overlap:", b)
 		}
 	}
-	return report(fmt.Sprintf("branch (%d commits since %s)", len(st.commits), orAll(st.base)), problems)
+	return reportScoped("branch", fmt.Sprintf(" (%d commits since %s)", len(st.commits), orAll(st.base)), problems)
 }
 
 func orAll(base string) string {
@@ -605,11 +627,10 @@ func orAll(base string) string {
 	return base
 }
 
-// addedSpecIDs lists the spec IDs at ref that were not at its merge-base
-// with main.
+// addedSpecIDs lists the spec IDs at ref that were not where it left main.
 func addedSpecIDs(cfg config.Config, ref string) []string {
-	mb, err := gitOut(".", "merge-base", cfg.Main, ref)
-	if err != nil {
+	mb := branch.ForkPoint(".", ref, cfg.Main)
+	if mb == "" {
 		return nil
 	}
 	at := func(rev string) []string {
@@ -982,13 +1003,13 @@ func cmdRebase() error {
 
 // redCheck proves the branch's tests fail without its code: it lays the
 // branch's tests (its first code commit, and the tester's commits) over the
-// merge-base with main and runs the red commands there, which must exit
+// point where it left main (branch.ForkPoint) and runs the red commands there, which must exit
 // with a failure. It returns the history
 // event that records the proof.
 func redCheck(cfg config.Config, state string) (tracker.Event, error) {
-	mb, err := gitOut(".", "merge-base", "HEAD", cfg.Main)
-	if err != nil {
-		return tracker.Event{}, err
+	mb := branch.ForkPoint(".", "HEAD", cfg.Main)
+	if mb == "" {
+		return tracker.Event{}, fmt.Errorf("the red check needs where this branch left %s, and git finds no common commit with %s or origin's copy of it", cfg.Main, cfg.Main)
 	}
 	commits, err := branch.Read(".", mb)
 	if err != nil {
@@ -1570,6 +1591,9 @@ func issueBrief(s tracker.Backend, args []string) error {
 	self, _ := os.Executable()
 	fmt.Printf("You are the %s for issue #%d.\n\n", role, id)
 	fmt.Printf("Work in: %s\n", *dir)
+	if warning := hooksWarning(*dir); warning != "" {
+		fmt.Print(warning)
+	}
 	cur, curErr := gitOut(*dir, "rev-parse", "--abbrev-ref", "HEAD")
 	switch {
 	case is.Branch != "" && curErr == nil && cur == is.Branch:
@@ -1652,14 +1676,20 @@ func instructions(dir, role string) (common, own []byte, err error) {
 }
 
 // worktreeFor finds the checkout where the issue's branch is checked out,
-// falling back to the repo's main checkout.
+// else the checkout the command runs in when it is a worktree of the
+// issue's repo (agents usually work in worktrees, and the main checkout is
+// shared), else the repo's main checkout.
 func worktreeFor(is tracker.Issue) string {
+	fallback := is.Dir
+	if here, err := gitOut(".", "rev-parse", "--show-toplevel"); err == nil && sameRepo(here, is.Dir) {
+		fallback = here
+	}
 	if is.Branch == "" || is.Dir == "" {
-		return is.Dir
+		return fallback
 	}
 	out, err := gitOut(is.Dir, "worktree", "list", "--porcelain")
 	if err != nil {
-		return is.Dir
+		return fallback
 	}
 	path := ""
 	for line := range strings.SplitSeq(out, "\n") {
@@ -1670,7 +1700,17 @@ func worktreeFor(is tracker.Issue) string {
 			return path
 		}
 	}
-	return is.Dir
+	return fallback
+}
+
+// sameRepo reports whether two checkouts are worktrees of one clone.
+func sameRepo(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	ca, errA := gitOut(a, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	cb, errB := gitOut(b, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return errA == nil && errB == nil && ca == cb
 }
 
 func printIssue(is tracker.Issue, full bool) {
