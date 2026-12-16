@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/dvhthomas/andon/internal/text"
 )
 
 const statusMarker = "<!-- andon-status -->"
@@ -28,11 +30,10 @@ func Status(is Issue, w Workflow) string {
 	}
 	if n := len(is.History); n > 0 {
 		e := is.History[n-1]
-		by := e.Actor
+		fmt.Fprintf(&b, "\nLast move: %s → %s by %s, %s.\n", e.From, e.To, e.Actor, e.At.UTC().Format("2006-01-02 15:04 UTC"))
 		if e.Said != "" {
-			by += fmt.Sprintf(", relayed by an agent: %q", e.Said)
+			fmt.Fprintf(&b, "\nRelayed by an agent, as the person's words:\n\n%s\n", text.Fence(e.Said))
 		}
-		fmt.Fprintf(&b, "\nLast move: %s → %s by %s, %s.\n", e.From, e.To, by, e.At.UTC().Format("2006-01-02 15:04 UTC"))
 	}
 	b.WriteString("\n_andon rewrites this description on every change. The issue's record is the andon comments below; change it only with `andon issue move`._\n")
 	return b.String()
@@ -51,7 +52,7 @@ func writeMeaning(b *strings.Builder, is Issue, w Workflow) {
 func writePersonChoices(b *strings.Builder, is Issue, w Workflow) {
 	if is.State == NeedsPerson {
 		if n := len(is.History); n > 0 && is.History[n-1].Evidence != "" {
-			fmt.Fprintf(b, "\nandon stopped and needs your decision: %s\n", is.History[n-1].Evidence)
+			fmt.Fprintf(b, "\nIt needs your decision, because:\n\n%s\n", text.Fence(is.History[n-1].Evidence))
 		}
 		fmt.Fprintf(b, "\nDecide what happens next and tell your agent, or run `andon issue move %d STATE --as person --reason \"...\"` to put it in any state.\n", is.ID)
 		return

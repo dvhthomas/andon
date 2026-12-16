@@ -909,3 +909,120 @@ func TestAnEarlierPersonRuleIsOfferedTheCurrentOne(t *testing.T) {
 		t.Fatalf("the earlier rule was not replaced in place, once:\n%s", agents)
 	}
 }
+
+// withStdin runs fn with standard input reading s, as from a pipe.
+func withStdin(t *testing.T, s string, fn func() error) error {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		_, _ = w.WriteString(s)
+		_ = w.Close()
+	}()
+	saved := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = saved }()
+	return fn()
+}
+
+// spec: I-INPUT-01
+func TestFreeTextIsCheckedBeforeAnythingIsRecorded(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_ACT_FOR_PERSON", "")
+	defer func(p string) { ttyPath = p }(ttyPath)
+	ttyPath = "/nonexistent/tty"
+	s, _ := store()
+	is, _ := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "spec-review"}
+	})
+	n := strconv.Itoa(is.ID)
+	unchanged := func(what string) {
+		t.Helper()
+		if got, _ := s.Get(is.ID); got.State != "spec-review" || got.Version != is.Version {
+			t.Fatalf("%s changed the issue: %+v", what, got)
+		}
+	}
+
+	refused := []struct{ name, said, want string }{
+		{"a terminal escape", "yes\x1b]0;owned\x07", "control character"},
+		{"a bidi override", "yes \u202edevorppa ton", "reorders"},
+		{"words past the limit", strings.Repeat("yes ", 501), "at most 2000"},
+		{"invalid UTF-8", "yes\xff", "UTF-8"},
+	}
+	for _, c := range refused {
+		err := issueMove(s, []string{n, "approved", "--as", "person", "--said", c.said})
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "--said") {
+			t.Errorf("%s: want a refusal naming --said and %q, got %v", c.name, c.want, err)
+		}
+		unchanged(c.name)
+	}
+	err := withStdin(t, strings.Repeat("y", 9000), func() error {
+		return issueMove(s, []string{n, "approved", "--as", "person", "--said", "-"})
+	})
+	if err == nil || !strings.Contains(err.Error(), "at most 2000") {
+		t.Errorf("an overlong pipe: %v", err)
+	}
+	unchanged("an overlong pipe")
+
+	// From a pipe, words with quotes and shell syntax arrive exactly.
+	words := "yes, \"approve\" it; $(touch pwned) `x` & go"
+	if err := withStdin(t, words+"\n", func() error {
+		return issueMove(s, []string{n, "approved", "--as", "person", "--said", "-"})
+	}); err != nil {
+		t.Fatalf("piped words: %v", err)
+	}
+	got, _ := s.Get(is.ID)
+	if said := got.History[len(got.History)-1].Said; said != words {
+		t.Fatalf("recorded %q, want %q", said, words)
+	}
+	if _, err := os.Stat("pwned"); err == nil {
+		t.Fatal("the piped words were run by a shell")
+	}
+}
+
+// spec: I-INPUT-01
+func TestReasonsTitlesAndTheTestingVariableAreCheckedToo(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	s, _ := store()
+	for _, title := range [][]string{{"two\nlines"}, {"bell\x07"}, {strings.Repeat("t", 201)}} {
+		if err := issueNew(s, append([]string{"--as", "pm"}, title...)); err == nil {
+			t.Errorf("title %q was accepted", title)
+		}
+	}
+	if all, _ := s.All(); len(all) != 0 {
+		t.Fatalf("a refused title filed an issue: %+v", all)
+	}
+	if err := issueNew(s, []string{"--as", "pm", "Export", "a", "PDF"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := issueMove(s, []string{"1", "needs-person", "--as", "person", "--reason", "stop\x1b[2J here now"}); err == nil || !strings.Contains(err.Error(), "--reason") {
+		t.Errorf("a reason with an escape: %v", err)
+	}
+	t.Setenv("ANDON_ACT_FOR_PERSON", "lab run \x1b[31m red")
+	if _, err := confirmPerson(1); err == nil || !strings.Contains(err.Error(), "ANDON_ACT_FOR_PERSON") {
+		t.Errorf("the testing variable with an escape: %v", err)
+	}
+	t.Setenv("ANDON_ACT_FOR_PERSON", "lab test arranges the issue")
+	if err := withStdin(t, "the spec needs\nthe person's view\n", func() error {
+		return issueMove(s, []string{"1", "needs-person", "--as", "person", "--reason", "-"})
+	}); err != nil {
+		t.Fatalf("a piped reason: %v", err)
+	}
+
+	// Text recorded around andon, such as by editing the tracker's files,
+	// still shows on one line, with nothing a terminal would act on.
+	if _, err := s.Update(1, func(is tracker.Issue) (tracker.Issue, error) {
+		is.History[len(is.History)-1].Evidence = "hand edit\x1b[2J\nsecond line \u202e"
+		return is, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() error { return run([]string{"issue", "show", "1"}) })
+	if strings.ContainsAny(out, "\x1b\u202e") || !strings.Contains(out, "hand edit\ufffd[2J second line") {
+		t.Fatalf("issue show passed hand-edited text through:\n%q", out)
+	}
+}

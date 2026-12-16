@@ -472,6 +472,19 @@ reason. Relayed words and testing reasons are recorded on the event and shown
 wherever the move is shown. Relayed words are a record, not a proof of who
 spoke: an agent that lies can still forge them, and the record shows it did.
 
+### I-INPUT-01 Free text andon records is bounded and inert
+The person's relayed words (`--said`), reasons (`--reason`,
+ANDON_ACT_FOR_PERSON) and issue titles are refused, with the rule they break
+and nothing changed, when they are empty, not valid UTF-8, or hold a control
+character other than a line break or tab, or a character that reorders how
+text is shown (bidirectional controls). Relayed words and reasons are at most
+2000 characters and may span lines; titles are one line of at most 200.
+`--said -` and `--reason -` read the text from standard input, so no shell
+quoting is needed. Wherever andon shows the text, it cannot change how
+anything else is shown: the GitHub record keeps it inside JSON, the GitHub
+status puts it in a code block that nothing in it can close, and the
+terminal shows it on one line.
+
 ### I-PERSON-02 Person commits to andon's settings need a person
 A commit marked `Role: person` that changes andon.yaml, andon.json,
 andon/** or .githooks/** needs the person to type yes at a terminal; no

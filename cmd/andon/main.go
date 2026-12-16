@@ -34,6 +34,7 @@ import (
 	"github.com/dvhthomas/andon/internal/red"
 	"github.com/dvhthomas/andon/internal/scaffold"
 	"github.com/dvhthomas/andon/internal/secrets"
+	"github.com/dvhthomas/andon/internal/text"
 	"github.com/dvhthomas/andon/internal/tracker"
 )
 
@@ -1227,6 +1228,21 @@ func issueList(s tracker.Backend, _ []string) error {
 	return err
 }
 
+// freeText reads a flag's text, from standard input when it is "-", and
+// checks it (I-INPUT-01). A flag not given stays "".
+func freeText(name, v string) (string, error) {
+	if v == "" {
+		return "", nil
+	}
+	if v == "-" {
+		var err error
+		if v, err = text.Read(os.Stdin, text.MaxWords); err != nil {
+			return "", fmt.Errorf("%s -: %w", name, err)
+		}
+	}
+	return text.Clean(name, v, text.MaxWords, false)
+}
+
 func issueFind(s tracker.Backend, args []string) error {
 	var o findOpts
 	fs, err := parseFlags("issue find", o.define, args)
@@ -1337,9 +1353,13 @@ func issueNew(s tracker.Backend, args []string) error {
 			blockers = append(blockers, n)
 		}
 	}
-	warnSimilar(s, cfg.Name, strings.Join(fs.Args(), " "))
+	title, err := text.Clean("the title", strings.Join(fs.Args(), " "), text.MaxTitle, true)
+	if err != nil {
+		return err
+	}
+	warnSimilar(s, cfg.Name, title)
 	is, err := s.Create(func(int) tracker.Issue {
-		return tracker.Issue{Title: strings.Join(fs.Args(), " "), Type: *typ, Repo: cfg.Name, Dir: repoDir(),
+		return tracker.Issue{Title: title, Type: *typ, Repo: cfg.Name, Dir: repoDir(),
 			State: start, Parent: *parent, BlockedBy: blockers, CreatedBy: *as, Branch: *branchName, Workflow: flowHash}
 	})
 	if err != nil {
@@ -1378,11 +1398,22 @@ func issueMove(s tracker.Backend, args []string) error {
 	if given > 1 {
 		return callErr("issue move", "give at most one of --evidence, --reason and --spec; a move records one piece of evidence")
 	}
-	switch {
-	case o.said != "" && o.as != "person":
+	if o.said != "" && o.as != "person" {
 		return callErr("issue move", "--said relays the person's words, so it goes only with --as person; a role's move needs none")
-	case o.said != "" && strings.TrimSpace(o.said) == "":
-		return callErr("issue move", "--said is empty: give the person's own words, as they said them")
+	}
+	if o.said == "-" && o.reason == "-" {
+		return callErr("issue move", "only one of --said and --reason can read standard input; give the other as text")
+	}
+	if o.said, err = freeText("--said", o.said); err != nil {
+		return err
+	}
+	if o.reason, err = freeText("--reason", o.reason); err != nil {
+		return err
+	}
+	if o.spinOff != "" {
+		if o.spinOff, err = text.Clean("--spin-off", o.spinOff, text.MaxTitle, true); err != nil {
+			return err
+		}
 	}
 	as, evFile, reason, spec, spinOff := &o.as, &o.evidence, &o.reason, &o.spec, &o.spinOff
 	current, err := s.Get(id)
@@ -1400,7 +1431,7 @@ func issueMove(s tracker.Backend, args []string) error {
 	}
 	switch {
 	case o.said != "":
-		p.Said = strings.TrimSpace(o.said)
+		p.Said = o.said
 	case *as == "person":
 		if p.ActedFor, err = confirmPerson(id); err != nil {
 			return err
@@ -1532,6 +1563,10 @@ var ttyPath = "/dev/tty"
 // recorded statement that an agent is acting for them.
 func confirmPerson(id int) (string, error) {
 	if why := os.Getenv("ANDON_ACT_FOR_PERSON"); why != "" {
+		why, err := text.Clean("ANDON_ACT_FOR_PERSON", why, text.MaxWords, false)
+		if err != nil {
+			return "", err
+		}
 		if len(strings.Fields(why)) < 3 {
 			return "", fmt.Errorf("ANDON_ACT_FOR_PERSON needs a reason of at least three words")
 		}
@@ -1799,7 +1834,7 @@ func printIssue(is tracker.Issue, full bool) {
 	if err != nil {
 		next = "? (" + err.Error() + ")"
 	}
-	fmt.Printf("#%d [%s] %s (%s, %s) next: %s\n", is.ID, is.State, is.Title, is.Type, is.Repo, next)
+	fmt.Printf("#%d [%s] %s (%s, %s) next: %s\n", is.ID, is.State, text.OneLine(is.Title), is.Type, is.Repo, next)
 	if !full {
 		return
 	}
@@ -1813,15 +1848,15 @@ func printIssue(is tracker.Issue, full bool) {
 		line := fmt.Sprintf("  %s  %-10s %s → %s", e.At.Format("15:04:05"), e.Actor, e.From, e.To)
 		switch {
 		case e.EvidenceHash != "" && len(e.EvidenceHash) >= 12:
-			line += fmt.Sprintf("  evidence: %s (%.12s)", e.Evidence, e.EvidenceHash)
+			line += fmt.Sprintf("  evidence: %s (%.12s)", text.OneLine(e.Evidence), e.EvidenceHash)
 		case e.Evidence != "":
-			line += "  " + e.Evidence
+			line += "  " + text.OneLine(e.Evidence)
 		}
 		if e.Note != "" {
-			line += "  (" + e.Note + ")"
+			line += "  (" + text.OneLine(e.Note) + ")"
 		}
 		if e.ActedFor != "" {
-			line += "  [an agent acted for the person: " + e.ActedFor + "]"
+			line += "  [an agent acted for the person: " + text.OneLine(e.ActedFor) + "]"
 		}
 		if e.Said != "" {
 			line += fmt.Sprintf("  [relayed by an agent: %q]", e.Said)

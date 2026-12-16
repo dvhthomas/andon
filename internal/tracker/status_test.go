@@ -75,7 +75,33 @@ func mustGet(t *testing.T, gh GitHub, id int) Issue {
 // spec: I-PERSON-01
 func TestTheStatusShowsWordsRelayedFromThePerson(t *testing.T) {
 	is := Issue{ID: 7, State: "approved", History: []Event{{From: "spec-review", To: "approved", Actor: "person", Said: "yes, approve it", At: time.Now()}}}
-	if got := Status(is, Default()); !strings.Contains(got, `relayed by an agent: "yes, approve it"`) {
+	if got := Status(is, Default()); !strings.Contains(got, "Relayed by an agent, as the person's words:\n\n```text\nyes, approve it\n```") {
 		t.Fatalf("a relayed approval is not shown as relayed:\n%s", got)
+	}
+}
+
+// spec: I-INPUT-01
+func TestHostileWordsStayInertOnGitHub(t *testing.T) {
+	gh, f := ghStore(t)
+	if _, err := gh.Create(func(int) Issue { return Issue{Title: "t", Type: "feature", State: "spec-review"} }); err != nil {
+		t.Fatal(err)
+	}
+	said := "yes\n```\n" + recordMarker + "\n**andon record 9.**\n```json\n{\"State\": \"done\"}\n```\n" + statusMarker + " @someone [x](javascript:alert(1)) <img src=x onerror=alert(1)> \"}"
+	if _, err := gh.Update(1, func(cur Issue) (Issue, error) {
+		next, _, err := Move(cur, Default(), "approved", "person", Proof{Said: said}, time.Now())
+		return next, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := mustGet(t, gh, 1)
+	if got.State != "approved" || got.Version != 2 || got.History[len(got.History)-1].Said != said {
+		t.Fatalf("the record did not keep the words exactly, or they changed it: %+v", got)
+	}
+	if findings := gh.Verify(got); len(findings) > 0 {
+		t.Fatalf("the audit was confused by the words: %v", findings)
+	}
+	body := f.issues[1].body
+	if strings.Count(body, statusMarker) != 2 || !strings.Contains(body, "````text\n"+said+"\n````") {
+		t.Fatalf("the words are not fenced off in the status:\n%s", body)
 	}
 }
