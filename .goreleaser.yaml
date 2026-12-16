@@ -1,5 +1,6 @@
-# Release builds of andon. Publish with scripts/release.sh (docs/ops/release.md);
-# try one locally with: goreleaser release --snapshot --clean
+# Release builds of andon. scripts/release.sh tags and pushes; the tag starts
+# .github/workflows/release.yml, which runs this. See docs/ops/release.md.
+# Try one locally with: goreleaser release --snapshot --clean
 version: 2
 
 project_name: andon
@@ -39,3 +40,28 @@ release:
 
 changelog:
   sort: asc
+
+# brew install dvhthomas/tap/andon. Pre-releases (v1.0.0-rc.1) skip the tap.
+homebrew_casks:
+  - name: andon
+    skip_upload: auto
+    repository:
+      owner: dvhthomas
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Casks
+    homepage: "https://github.com/dvhthomas/andon"
+    description: "Runs software work through role agents and a person, and enforces the process"
+    license: MIT
+    binaries:
+      - andon
+    hooks:
+      post:
+        # The binary is not notarized; without this macOS refuses to run it.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/andon"]
+          end
+    commit_msg_template: "andon {{ .Tag }}"
+

@@ -92,9 +92,16 @@ step runs it, so it decides both how strict and how slow andon is.
 
 ## Install the tool (once per machine)
 
-It is a single binary with no other dependencies. Download the archive for
-your OS from <https://github.com/dvhthomas/andon/releases> and put `andon` on
-your PATH, or install it with Go:
+It is a single binary with no other dependencies. With Homebrew (macOS,
+Linux):
+
+```text
+brew install dvhthomas/tap/andon
+```
+
+Or download the archive for your OS from
+<https://github.com/dvhthomas/andon/releases> and put `andon` on your PATH, or
+install it with Go:
 
 ```text
 go install github.com/dvhthomas/andon/cmd/andon@latest

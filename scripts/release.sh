@@ -1,10 +1,10 @@
 #!/bin/sh
-# Publish a release of andon to GitHub: scripts/release.sh v0.1.0
+# Release andon: scripts/release.sh v0.1.0
 #
 # Run it from a clean checkout of main. It checks the version looks like
-# vX.Y.Z, runs the gate, tags HEAD, pushes main and the tag, then runs
-# goreleaser with the GitHub token read from 1Password through .env.op.
-# Nothing is published if any step before goreleaser fails.
+# vX.Y.Z, runs the gate, tags HEAD and pushes main and the tag. The tag starts
+# .github/workflows/release.yml, which runs goreleaser: the GitHub release page
+# and the Homebrew cask. Nothing is pushed if any check fails.
 set -eu
 
 version="${1:-}"
@@ -33,4 +33,5 @@ andon gate
 
 git tag -a "$version" -m "andon $version"
 git push origin main "$version"
-op run --env-file=.env.op -- goreleaser release --clean
+echo "release: pushed $version; the Release workflow publishes it. Watch with:"
+echo "  gh run watch -R dvhthomas/andon \$(gh run list -R dvhthomas/andon -w Release -L 1 --json databaseId -q '.[0].databaseId')"

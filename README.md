@@ -16,8 +16,8 @@ live in the repo and in this binary, not in one agent's settings.
   skipped once is still found.
 - Lessons and decisions have a checked format, so they are found next time.
 
-Install: download `andon` from the
-[releases](https://github.com/dvhthomas/andon/releases), or
+Install: `brew install dvhthomas/tap/andon` (macOS, Linux), download
+`andon` from the [releases](https://github.com/dvhthomas/andon/releases), or
 `go install github.com/dvhthomas/andon/cmd/andon@latest`.
 
 Start here:
