@@ -108,15 +108,22 @@ func (o *guardOpts) define(fs *flag.FlagSet) {
 }
 
 type moveOpts struct {
-	as, evidence, reason, spec, spinOff string
+	as, evidence, reason, spec, spinOff, said string
 }
 
 func (o *moveOpts) define(fs *flag.FlagSet) {
-	fs.StringVar(&o.as, "as", "", "Required. The `ROLE` making the move. It must be the role whose turn it is in the issue's current state, which `andon issue show N` prints after `next:`. A move as person needs the person at a terminal to confirm it.")
+	fs.StringVar(&o.as, "as", "", "Required. The `ROLE` making the move. It must be the role whose turn it is in the issue's current state, which `andon issue show N` prints after `next:`. A move as person needs the person at a terminal to confirm it, or their own words relayed with --said.")
 	fs.StringVar(&o.evidence, "evidence", "", "A non-empty `FILE` handed over as proof, such as test output, a spec, or the --out file of `andon gate`. It is copied into the evidence store under its hash. A move takes one file: to hand over several, such as a video and its test output, put them in one archive (tar -czf proof.tgz video.mp4 out.txt). Andon checks only that the file is not empty, not what it holds. Give at most one of --evidence, --reason and --spec.")
 	fs.StringVar(&o.reason, "reason", "", "A written reason (`TEXT`) of at least three words, in quotes so the shell passes it as one argument, for a move whose evidence is a reason: sending work back to specifying, pulling an issue to needs-person, or explaining a plan. Give at most one of --evidence, --reason and --spec.")
 	fs.StringVar(&o.spec, "spec", "", "A spec item `ID`, such as B-LOGIN-02, that is in the repo's committed standing spec. Used by the pm to say which spec item a reproduced bug breaks. Run from inside the issue's repo. Give at most one of --evidence, --reason and --spec.")
+	fs.StringVar(&o.said, "said", "", "Only with --as person, made by an agent: the person's own `WORDS`, exactly as they said them to you in this conversation, in quotes, e.g. --said \"yes, approve it\". The move then needs no terminal; the words are recorded on the move and shown wherever it is shown, as relayed by an agent. Never put words in the person's mouth: ask them, and relay only their answer.")
 	fs.StringVar(&o.spinOff, "spin-off", "", "After the move, also file a new feature issue with this `TITLE`, for work found along the way that this issue should not grow to include. The new issue's parent is this one, and it starts where a new feature starts.")
+}
+
+type findOpts struct{ next string }
+
+func (o *findOpts) define(fs *flag.FlagSet) {
+	fs.StringVar(&o.next, "next", "", "Only issues waiting on this `ROLE`: one of the repo's roles (pm, architect, developer, tester, reviewer by default), or person for those waiting on the person. Default: every open issue.")
 }
 
 type briefOpts struct{ dir string }
@@ -133,7 +140,7 @@ func commands() []command {
 			Summary:  "set a repo up for andon; never overwrites a file",
 			About: "Run once by the person, from the root of a git repo, new or existing. It writes andon.yaml (the repo's settings, with the built-in roles and workflow spelled out and every key explained), each role's instructions in andon/roles/, AGENTS.md, SPEC.md, the docs folders, and the git hooks in .githooks, and points git at those hooks (core.hooksPath).\n\n" +
 				"With no flags, init works the settings out from the repo and shows each with where it came from, then asks before writing: the name is the repo's folder; the gate is the Taskfile's check or test task, the Makefile's check or test target, or the language's own tests (go.mod, package.json, Cargo.toml); the red command is the test task or target beside a check gate; and a docs folder whose every file is dated (plans, reports) is ignored. A flag replaces that one setting. If the repo shows no gate, init stops and asks for --gate.\n\n" +
-				"A file that already exists is never overwritten; it is listed as kept. In a repo with commits, andon adopts the current commit: earlier history is not judged. The branch you are on becomes the main branch work merges into. If AGENTS.md, CLAUDE.md or GEMINI.md already exist, init offers the one change each needs so agents find andon, and asks first unless --yes is given.",
+				"A file that already exists is never overwritten; it is listed as kept. In a repo with commits, andon adopts the current commit: earlier history is not judged. The main branch work merges into is origin's default branch, else a main or master branch that exists (see --main); never a worktree's branch. If AGENTS.md, CLAUDE.md or GEMINI.md already exist, init offers the one change each needs so agents find andon, and asks first unless --yes is given.",
 			Flags: func(fs *flag.FlagSet) { (&initOpts{}).define(fs) },
 			Examples: []example{
 				{"andon init", "show the settings worked out from the repo, and write them after a yes"},
@@ -284,7 +291,7 @@ func commands() []command {
 		},
 		{
 			Name: "issue move", Group: groupIssues,
-			Synopsis: "N STATE --as ROLE [--evidence FILE | --reason TEXT | --spec ID] [--spin-off TITLE]",
+			Synopsis: "N STATE --as ROLE [--evidence FILE | --reason TEXT | --spec ID] [--said WORDS] [--spin-off TITLE]",
 			Summary:  "move an issue to another state, handing over the evidence that move needs",
 			About: "Moves issue N from its current state to STATE. The move must be one the issue's workflow allows, made by the role whose turn it is, with the evidence that move needs; `andon guide` lists every move. Before an agent's move andon rechecks the issue's whole history; before some moves it also runs checks such as the red check. A refused move changes nothing and says why.\n\n" +
 				"Moving work backwards (rework) is capped per issue; past the cap the issue goes to needs-person. The person can move any issue to needs-person, and out of it to any state, with a reason.",
@@ -298,6 +305,7 @@ func commands() []command {
 				{"andon issue move 12 verifying --as developer --evidence /tmp/gate-12.txt", "hand the built code to the tester, with a gate pass"},
 				{"andon issue move 12 specifying --as tester --reason \"the spec does not say what happens offline\"", "send it back: the spec is wrong"},
 				{"andon issue move 15 approved --as pm --spec B-TOTALS-03", "the reproduced bug breaks spec item B-TOTALS-03"},
+				{"andon issue move 9 approved --as person --said \"yes, approve it\"", "the person approved the spec in chat; the agent relays their words"},
 			},
 			Run: withStore(issueMove),
 		},
@@ -333,6 +341,21 @@ func commands() []command {
 			Env:      []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
 			Examples: []example{{"andon issue list", "everything in the tracker"}},
 			Run:      withStore(issueList),
+		},
+		{
+			Name: "issue find", Group: groupIssues,
+			Synopsis: "[--next ROLE] [WORDS...]",
+			Summary:  "the open issues a person means, from their own words",
+			About: "Lists the open issues whose titles share words with WORDS, best match first, one line each with its state and whose turn it is. With no WORDS it lists every open issue (or every one waiting on --next). Words of under three letters and common words such as \"the\" are ignored.\n\n" +
+				"Use it when the person asks for something in plain words, such as \"make a plan for the PDF export\": turn what they ask into the role whose step it is (spec: pm, plan: architect, build: developer, test or reproduce: tester, review: reviewer, approve or merge: person), and find the issue. One match: say which and go on. Several: ask the person, proposing one. None: propose filing one with `andon issue new`.",
+			Args:  []argDoc{{"WORDS", "What the person said, or its key words, unquoted or quoted, e.g. pdf export."}},
+			Flags: func(fs *flag.FlagSet) { (&findOpts{}).define(fs) },
+			Env:   []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
+			Examples: []example{
+				{"andon issue find --next architect pdf export", "the PDF export issue waiting for a plan"},
+				{"andon issue find --next person", "everything waiting on the person"},
+			},
+			Run: withStore(issueFind),
 		},
 		{
 			Name: "issue ready", Group: groupIssues,

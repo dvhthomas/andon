@@ -26,3 +26,29 @@ func TestANewIssueLikeAnOpenOneIsFlagged(t *testing.T) {
 		t.Errorf("an unrelated title was flagged: %v", got)
 	}
 }
+
+// spec: B-TRACK-07
+func TestAnIssueIsFoundFromPlainWords(t *testing.T) {
+	all := []Issue{
+		{ID: 1, Title: "Dates in exports use the wrong time zone", State: "approved"},
+		{ID: 2, Title: "Export a document as PDF", State: "planning"},
+		{ID: 3, Title: "Fix the date picker on phones", State: "building"},
+		{ID: 4, Title: "Date parsing crash", State: Done},
+	}
+	next := func(is Issue) string { return Default().Next(is.State) }
+
+	got := Find(all, "the date bug in exports", "", next)
+	if len(got) != 2 || got[0].ID != 1 || got[1].ID != 3 {
+		t.Fatalf("best match first, done issues left out: %+v", got)
+	}
+	got = Find(all, "", "architect", next)
+	if len(got) != 2 || got[0].ID != 1 || got[1].ID != 2 {
+		t.Fatalf("no words: every open issue waiting on the role: %+v", got)
+	}
+	if got = Find(all, "date", "developer", next); len(got) != 1 || got[0].ID != 3 {
+		t.Fatalf("words and a role together: %+v", got)
+	}
+	if got = Find(all, "invoices", "", next); len(got) != 0 {
+		t.Fatalf("nothing should match: %+v", got)
+	}
+}

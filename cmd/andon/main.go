@@ -200,7 +200,10 @@ func cmdInit(args []string) error {
 			fmt.Println("kept   ", p, "(exists)")
 		}
 	}
-	if o.AdoptedAt != "" {
+	switch {
+	case !slices.Contains(written, config.FileName):
+		fmt.Println("kept andon.yaml's adoption: the history it does not judge is unchanged")
+	case o.AdoptedAt != "":
 		fmt.Printf("adopted at %.10s; earlier history is not judged\n", o.AdoptedAt)
 	}
 	if _, err := gitOut(".", "config", "core.hooksPath", ".githooks"); err != nil {
@@ -385,6 +388,19 @@ func adoptionOffers(dir string) []offer {
 					return err
 				}
 				return os.WriteFile(agents, []byte(strings.TrimRight(string(now), "\n")+"\n\n"+briefLine+"\n"), 0o644)
+			},
+		})
+	}
+	if b, err := os.ReadFile(agents); err == nil && strings.Contains(string(b), scaffold.PersonRuleV1) {
+		out = append(out, offer{
+			path: "AGENTS.md", line: scaffold.PersonRule, how: "replace the earlier section that starts \"" + scaffold.PersonRuleHeading + "\" with this",
+			question: "AGENTS.md has an earlier version of the section saying the person decides. Replace it with the current one, in which agents find issues from plain words and relay the person's answers?",
+			apply: func() error {
+				now, err := os.ReadFile(agents) // as it is now, not when offered
+				if err != nil {
+					return err
+				}
+				return os.WriteFile(agents, []byte(strings.Replace(string(now), scaffold.PersonRuleV1, scaffold.PersonRule, 1)), 0o644)
 			},
 		})
 	}
@@ -1211,6 +1227,34 @@ func issueList(s tracker.Backend, _ []string) error {
 	return err
 }
 
+func issueFind(s tracker.Backend, args []string) error {
+	var o findOpts
+	fs, err := parseFlags("issue find", o.define, args)
+	if err != nil {
+		return err
+	}
+	all, err := s.All()
+	if err != nil {
+		return err
+	}
+	next := func(is tracker.Issue) string {
+		w, err := workflowOf(is)
+		if err != nil {
+			return ""
+		}
+		return w.Next(is.State)
+	}
+	found := tracker.Find(all, strings.Join(fs.Args(), " "), o.next, next)
+	if len(found) == 0 {
+		fmt.Println("no open issue matches; to file one, `andon issue new --as ROLE --type feature TITLE` (`andon help issue new`)")
+		return nil
+	}
+	for _, is := range found {
+		printIssue(is, false)
+	}
+	return nil
+}
+
 func issueReady(s tracker.Backend, _ []string) error {
 	all, err := s.All()
 	if err != nil {
@@ -1334,6 +1378,12 @@ func issueMove(s tracker.Backend, args []string) error {
 	if given > 1 {
 		return callErr("issue move", "give at most one of --evidence, --reason and --spec; a move records one piece of evidence")
 	}
+	switch {
+	case o.said != "" && o.as != "person":
+		return callErr("issue move", "--said relays the person's words, so it goes only with --as person; a role's move needs none")
+	case o.said != "" && strings.TrimSpace(o.said) == "":
+		return callErr("issue move", "--said is empty: give the person's own words, as they said them")
+	}
 	as, evFile, reason, spec, spinOff := &o.as, &o.evidence, &o.reason, &o.spec, &o.spinOff
 	current, err := s.Get(id)
 	if err != nil {
@@ -1348,7 +1398,10 @@ func issueMove(s tracker.Backend, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *as == "person" {
+	switch {
+	case o.said != "":
+		p.Said = strings.TrimSpace(o.said)
+	case *as == "person":
 		if p.ActedFor, err = confirmPerson(id); err != nil {
 			return err
 		}
@@ -1668,7 +1721,7 @@ func personNext(is tracker.Issue, w tracker.Workflow) string {
 			cmds = append(cmds, fmt.Sprintf("`andon issue move %d %s --as person`", is.ID, e.To))
 		}
 	}
-	return "they run " + strings.Join(cmds, " or ") + " in their own terminal"
+	return "ask the person, in plain words, which they choose; relay their answer by adding --said \"<their exact words>\" to " + strings.Join(cmds, " or ") + ", or they run it in their own terminal"
 }
 
 // instructions are the shared and the role's own instructions for a brief:
@@ -1769,6 +1822,9 @@ func printIssue(is tracker.Issue, full bool) {
 		}
 		if e.ActedFor != "" {
 			line += "  [an agent acted for the person: " + e.ActedFor + "]"
+		}
+		if e.Said != "" {
+			line += fmt.Sprintf("  [relayed by an agent: %q]", e.Said)
 		}
 		fmt.Println(line)
 	}

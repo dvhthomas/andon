@@ -71,3 +71,11 @@ func mustGet(t *testing.T, gh GitHub, id int) Issue {
 	}
 	return is
 }
+
+// spec: I-PERSON-01
+func TestTheStatusShowsWordsRelayedFromThePerson(t *testing.T) {
+	is := Issue{ID: 7, State: "approved", History: []Event{{From: "spec-review", To: "approved", Actor: "person", Said: "yes, approve it", At: time.Now()}}}
+	if got := Status(is, Default()); !strings.Contains(got, `relayed by an agent: "yes, approve it"`) {
+		t.Fatalf("a relayed approval is not shown as relayed:\n%s", got)
+	}
+}

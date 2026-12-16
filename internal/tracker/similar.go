@@ -1,7 +1,9 @@
 package tracker
 
 import (
+	"cmp"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -61,4 +63,46 @@ func overlap(a, b map[string]bool) float64 {
 		}
 	}
 	return float64(n) / float64(len(small))
+}
+
+// Find lists the open issues a person means: those whose titles share words
+// with what they said, best match first, or with no words every open issue.
+// A role keeps only the issues waiting on it; next says whose turn an issue
+// is.
+func Find(all []Issue, said, role string, next func(Issue) string) []Issue {
+	want := words(said)
+	type scored struct {
+		is    Issue
+		score float64
+	}
+	var hits []scored
+	for _, is := range all {
+		if is.State == Done || (role != "" && next(is) != role) {
+			continue
+		}
+		score := 1.0
+		if len(want) > 0 {
+			score = share(want, words(is.Title))
+		}
+		if score > 0 {
+			hits = append(hits, scored{is, score})
+		}
+	}
+	slices.SortStableFunc(hits, func(a, b scored) int { return cmp.Compare(b.score, a.score) })
+	out := make([]Issue, len(hits))
+	for i, h := range hits {
+		out[i] = h.is
+	}
+	return out
+}
+
+// share is the part of want's words that have is in them.
+func share(want, have map[string]bool) float64 {
+	n := 0
+	for w := range want {
+		if have[w] {
+			n++
+		}
+	}
+	return float64(n) / float64(len(want))
 }

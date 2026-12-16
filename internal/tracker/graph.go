@@ -41,6 +41,7 @@ type Event struct {
 	EvidenceHash    string `json:",omitempty"` // sha256; the file is in the evidence store under this name
 	Note            string `json:",omitempty"`
 	ActedFor        string `json:",omitempty"` // set when an agent made a person move; the stated reason
+	Said            string `json:",omitempty"` // a person move relayed by an agent: the person's own words
 	At              time.Time
 }
 
@@ -79,6 +80,7 @@ type Proof struct {
 	Hash     string
 	Tree     string // for a gate pass: the tree it proves
 	ActedFor string // for a person move made by an agent: why
+	Said     string // for a person move relayed by an agent: the person's words
 }
 
 // TotalReturns is how often the issue has been sent back.
@@ -195,7 +197,7 @@ func Pass(is Issue, w Workflow, actor, tree string, failures int, counted bool, 
 }
 
 func record(is Issue, to, actor string, p Proof, note string, now time.Time) Issue {
-	is.History = append(is.History, Event{From: is.State, To: to, Actor: actor, Evidence: p.Ref, EvidenceHash: p.Hash, Note: note, ActedFor: p.ActedFor, At: now})
+	is.History = append(is.History, Event{From: is.State, To: to, Actor: actor, Evidence: p.Ref, EvidenceHash: p.Hash, Note: note, ActedFor: p.ActedFor, Said: p.Said, At: now})
 	is.State = to
 	return is
 }

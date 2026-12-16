@@ -235,10 +235,18 @@ config overrides it.
 The AGENTS.md init writes says the person decides and the agent operates:
 the agent runs every andon and git command itself and brings the person only
 decisions, one at a time, in plain words, each with the answer it proposes.
-A move that is the person's is still theirs (I-PERSON-01): the agent says what
-is being decided and gives the one command for the person to run, ready to
-paste. Adopting a repo whose AGENTS.md lacks the rule offers to append it, as
-for the brief line (B-INIT-03); a second run adds nothing.
+The person speaks in plain words, never issue numbers: the agent finds the
+issue they mean (B-TRACK-07), or proposes filing one. A move that is the
+person's is still theirs: the agent says what is being decided and what it
+recommends, and makes the move only once they say so, with their words
+(I-PERSON-01). Adopting a repo whose AGENTS.md lacks the rule offers to append
+it, as for the brief line (B-INIT-03); one with an earlier version of it is
+offered the current one; a second run changes nothing.
+
+### B-INIT-10 Init reports an adoption only when it records one
+Init prints the commit the repo adopts andon at only when it writes
+andon.yaml, which records it. When it keeps an andon.yaml, it says the
+adoption recorded there stands.
 
 ### B-INIT-09 Init installs an agent skill only when asked
 `andon init --skill DIR` writes `DIR/andon/SKILL.md`, for agent tools that
@@ -257,6 +265,13 @@ seen in another.
 Evidence files go in `ANDON_EVIDENCE`, else beside a tracker folder someone
 named, else in `.git/andon/evidence`, for GitHub trackers too, so a gate pass
 recorded in one worktree is found by a review in another.
+
+### B-TRACK-07 An issue can be found from plain words
+`andon issue find [--next ROLE] [WORDS...]` lists the open issues whose
+titles share words with WORDS, best match first, each with its state and
+whose turn it is; with `--next`, only those waiting on that role (`person`
+included). With no words it lists every open issue waiting on the role.
+When none matches it says so, and how to file one.
 
 ### B-TRACK-06 A GitHub issue says whose turn it is
 On every andon write to a GitHub issue, its description becomes a short
@@ -450,8 +465,12 @@ time the issue enters building, including when the person sends it back.
 Only a person moves an issue out of `needs-person`, and gives a reason.
 
 ### I-PERSON-01 Person moves need a person
-A person move needs an interactive terminal and the typed issue number, or an
-explicit ANDON_ACT_FOR_PERSON reason, which is recorded on the event.
+A person move needs one of: an interactive terminal and the typed issue
+number; the person's own words, relayed by the agent they said them to
+(`--said`); or, only when testing andon itself, an ANDON_ACT_FOR_PERSON
+reason. Relayed words and testing reasons are recorded on the event and shown
+wherever the move is shown. Relayed words are a record, not a proof of who
+spoke: an agent that lies can still forge them, and the record shows it did.
 
 ### I-PERSON-02 Person commits to andon's settings need a person
 A commit marked `Role: person` that changes andon.yaml, andon.json,

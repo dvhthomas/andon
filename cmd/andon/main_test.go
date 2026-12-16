@@ -776,7 +776,7 @@ func TestAgentsAreToldThePersonDecidesAndTheyOperate(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh, _ := os.ReadFile("AGENTS.md")
-	for _, want := range []string{scaffold.PersonRuleHeading, "one at a time", "ready to paste"} {
+	for _, want := range []string{scaffold.PersonRuleHeading, "one at a time", "andon issue find", "--said"} {
 		if !strings.Contains(string(fresh), want) {
 			t.Errorf("a new repo's AGENTS.md lacks %q:\n%s", want, fresh)
 		}
@@ -827,5 +827,85 @@ func TestInitInstallsASkillOnlyWhenAsked(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join("skills", "andon", "SKILL.md")); string(b) != "mine\n" {
 		t.Fatalf("an existing skill was overwritten: %q", b)
+	}
+}
+
+// spec: I-PERSON-01
+func TestThePersonsWordsRelayedFromChatMakeTheirMove(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_ACT_FOR_PERSON", "")
+	defer func(p string) { ttyPath = p }(ttyPath)
+	ttyPath = "/nonexistent/tty"
+	s, _ := store()
+	is, _ := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "spec-review"}
+	})
+	n := strconv.Itoa(is.ID)
+	if err := issueMove(s, []string{n, "approved", "--as", "person", "--said", "  "}); err == nil {
+		t.Fatal("empty words were accepted as the person's")
+	}
+	if err := issueMove(s, []string{n, "approved", "--as", "pm", "--said", "yes"}); err == nil || !strings.Contains(err.Error(), "--said") {
+		t.Fatalf("--said was accepted for a role's move: %v", err)
+	}
+	if err := issueMove(s, []string{n, "approved", "--as", "person", "--said", "yes, approve it"}); err != nil {
+		t.Fatalf("the person's relayed words did not make the move: %v", err)
+	}
+	got, _ := s.Get(is.ID)
+	if e := got.History[len(got.History)-1]; got.State != "approved" || e.Said != "yes, approve it" {
+		t.Fatalf("state %s, event %+v", got.State, e)
+	}
+	out := captureStdout(t, func() error { return run([]string{"issue", "show", n}) })
+	if !strings.Contains(out, `relayed by an agent: "yes, approve it"`) {
+		t.Fatalf("issue show hides that the move was relayed:\n%s", out)
+	}
+}
+
+// spec: B-TRACK-07
+func TestIssueFindListsWhatThePersonMeans(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	s, _ := store()
+	for _, title := range []string{"Export a document as PDF", "Fix the date picker"} {
+		if _, err := s.Create(func(int) tracker.Issue {
+			return tracker.Issue{Title: title, Type: "feature", Repo: "x", Dir: ".", State: "approved"}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := captureStdout(t, func() error { return run([]string{"issue", "find", "--next", "architect", "pdf", "export"}) })
+	if !strings.Contains(out, "#1 [approved] Export a document as PDF") || strings.Contains(out, "#2") {
+		t.Fatalf("find:\n%s", out)
+	}
+	out = captureStdout(t, func() error { return run([]string{"issue", "find", "invoices"}) })
+	if !strings.Contains(out, "no open issue matches") || !strings.Contains(out, "andon issue new") {
+		t.Fatalf("no match does not say how to file one:\n%s", out)
+	}
+}
+
+// spec: B-INIT-10
+func TestInitReportsAnAdoptionOnlyWhenItRecordsOne(t *testing.T) {
+	labRepo(t) // adopted at its first commit
+	commit(t, map[string]string{"more.go": "package x\n"})
+	out := captureStdout(t, func() error { return cmdInit([]string{"--name", "x", "--gate", "true", "--yes"}) })
+	if strings.Contains(out, "adopted at") || !strings.Contains(out, "kept andon.yaml's adoption") {
+		t.Fatalf("a rerun reports a new adoption:\n%s", out)
+	}
+}
+
+// spec: B-INIT-08
+func TestAnEarlierPersonRuleIsOfferedTheCurrentOne(t *testing.T) {
+	dir := t.TempDir()
+	mustGit(t, dir, "init", "-q", "-b", "main")
+	chdir(t, dir)
+	mustWrite(t, "AGENTS.md", "# mine\n\n"+scaffold.PersonRuleV1+"\n## After\n")
+	for range 2 {
+		if err := cmdInit([]string{"--name", "x", "--gate", "true", "--yes"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agents, _ := os.ReadFile("AGENTS.md")
+	if strings.Contains(string(agents), scaffold.PersonRuleV1) || strings.Count(string(agents), scaffold.PersonRule) != 1 || strings.Index(string(agents), scaffold.PersonRule) > strings.Index(string(agents), "## After") {
+		t.Fatalf("the earlier rule was not replaced in place, once:\n%s", agents)
 	}
 }

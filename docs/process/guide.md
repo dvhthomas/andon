@@ -61,8 +61,11 @@ the variable `ANDON_ACT_FOR_PERSON` can hold the reason an agent is acting
 for the person; the step is then recorded as made on the person's behalf.
 Agents never set it in real work.) The person decides and agents do the
 rest: an agent runs every command itself and brings the person only
-decisions, one at a time, each with the answer it proposes. For a move that
-is the person's, it gives them the one command to run, ready to paste.
+decisions, one at a time, each with the answer it proposes. It finds the
+issue the person means from their words (`andon issue find`). For a move that
+is the person's, it asks, and relays their answer with `--said`: the move
+records their words and shows it was relayed. That is a record, not a proof:
+an agent that lied could forge it, and the record would show it did.
 
 **Agent.** An AI coding tool working in a repo. Andon works the same
 with any of them.

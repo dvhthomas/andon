@@ -18,8 +18,9 @@ so a past mistake is not specified again.
   each `### B-<AREA>-<NN>` or `### I-<AREA>-<NN>` with an example. Commit
   (`Role: pm`). Move to `spec-review` with
   `--evidence specs/<NNN>-<slug>/spec.md`. Then tell the person, in plain words,
-  what the spec says, and ask whether to approve it; approving is their move,
-  so give them the command that makes it.
+  what the spec says, and ask whether to approve it. Approving is their move:
+  when they answer, relay their exact words with
+  `andon issue move <N> approved --as person --said "<their words>"`.
 - Bug, `cited`: read the reproduction in the issue's history. If an existing
   spec item says what should happen, move to `approved` with `--spec <ID>`. If
   the spec is silent, add the item (commit as pm) and then move with its ID.
