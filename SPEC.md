@@ -521,6 +521,25 @@ setting on for itself. The hook marks the commit
 since adoption without the mark: one that skipped the hook, or was amended
 with nothing new staged (git does not tell the hook it is an amend).
 
+### I-PERSON-03 The person can confirm a move with a comment on the issue
+With `person_confirm: github`, `person_github: <login>` and a GitHub
+tracker, `andon issue move N STATE --as person --comment <ID or URL>` makes
+the person's move when andon reads that comment from GitHub and finds it:
+written by that login (any letter case), on issue N, after the issue's
+latest andon record, with a first line that starts `/approve` for a move on
+or `/revise <reason of three words or more>` for a move back (the reason is
+then the move's). Anything else is refused and nothing changes, e.g.
+`comment ... is by @mallory; only @dvhthomas, the person named in
+andon.yaml, confirms a person move`. The comment's link is recorded on the
+move as `/approve by @login: <url>` and shown in `issue show` and the
+issue's description; one posted through an app (an agent's) adds
+`(posted through the <app> app, relayed for the person)`. A comment
+written before the last move confirms nothing, so no comment confirms two
+moves. In any other mode `--comment` is refused. The issue's description
+tells the person they can comment `/approve` or `/revise <reason>`.
+person_github must be a GitHub login; github mode without it or without a
+GitHub tracker is refused when andon.yaml is read.
+
 ### I-INPUT-02 A confirmation dialog shows its question as data
 The question in a confirmation dialog, which names the issue's title, is
 handed to the system's tool as an argument or variable, never as part of the
