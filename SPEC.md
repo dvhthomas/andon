@@ -540,8 +540,9 @@ since adoption without the mark: one that skipped the hook, or was amended
 with nothing new staged (git does not tell the hook it is an amend).
 
 ### I-PERSON-03 The person can confirm a move with a comment on the issue
-With `person_confirm: github`, `person_github: <login>` and a GitHub
-tracker, `andon issue move N STATE --as person --comment <ID or URL>` makes
+With `person_github: <login>` and a GitHub tracker, whatever
+`person_confirm` says, `andon issue move N STATE --as person --comment <ID
+or URL>` makes
 the person's move when andon reads that comment from GitHub and finds it:
 written by that login (any letter case), on issue N, after the issue's
 latest andon record, with a first line that starts `/approve` for a move on
@@ -553,10 +554,13 @@ move as `/approve by @login: <url>` and shown in `issue show` and the
 issue's description; one posted through an app (an agent's) adds
 `(posted through the <app> app, relayed for the person)`. A comment
 written before the last move confirms nothing, so no comment confirms two
-moves. In any other mode `--comment` is refused. The issue's description
+moves. So a repo with `person_confirm: agent` takes the person's words
+relayed from a chat (`--said`) and their comments on the issue alike.
+Without person_github, `--comment` is refused. The issue's description
 tells the person they can comment `/approve` or `/revise <reason>`.
-person_github must be a GitHub login; github mode without it or without a
-GitHub tracker is refused when andon.yaml is read.
+person_github must be a GitHub login, and needs a GitHub tracker;
+`person_confirm: github` (comments only, besides the dialog) without it is
+refused when andon.yaml is read.
 
 ### I-PERSON-04 The person can confirm a move in the harness's own prompt
 When `andon guard --json` reads a shell tool call that runs `andon issue
