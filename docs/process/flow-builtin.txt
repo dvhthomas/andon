@@ -28,7 +28,8 @@
      |   branch includes latest main, no other branch changes the same files]
      v
   merge-ready
-     |  person merges, then moves it
+     |  reviewer merges on green, then moves it
+     |  (the person, when approvals lists merge-ready)
      v
   done
 

@@ -51,8 +51,8 @@ so on a comment line of its own, such as `// spec: B-EVAL-03` or
 `andon spec` lists which items are proven. In the spec, each item is a
 heading line, such as `### B-EVAL-03 Totals include tax`.
 
-**Person.** The human in charge. Only the person approves specs, merges, and
-settles anything the rules cannot. Andon checks that a person's move
+**Person.** The human in charge. Only the person approves specs (and, when
+the repo asks for it, merges) and settles anything the rules cannot. Andon checks that a person's move
 is really made by a person: it raises a dialog, using the system's own tool,
 that names the move and asks them to approve it, or, with no dialog, asks at
 the terminal for one word, yes. The repo chooses which in andon.yaml
@@ -364,20 +364,36 @@ it the same command. Neither layer is a lock: an agent that deliberately
 skips the hook and forges the confirmation line can get past both. They make
 an honest mistake impossible and a deliberate one visible to the audit.
 
-## How the person merges
+## Which stops are the person's
 
-When an issue reaches `merge-ready`, the person merges its branch into the
-main branch with git, in whatever style the repo uses. A merge commit is a
-commit like any other, so its message needs a `Role: person` line, for
-example:
+By default the person approves each spec, and that is the only stop: once
+the spec is approved, the roles build, verify and review it, and the
+reviewer merges it on green. andon.yaml's `approvals` lists the person
+states where the person approves; a person state that names an agent role
+(`agent:` in the workflow) and is not listed is that role's turn instead.
 
-```text
-git merge --no-ff issue-12 -m "Merge issue 12" -m "Role: person"
+```yaml
+approvals: [spec-review, merge-ready]   # also approve each merge
 ```
 
-Then the person records it: `andon issue move 12 done --as person`. 
-Andon does not check that the branch was merged before this move; the
-person's confirmation at the terminal is the record that it was.
+`approvals: []` leaves no stop that has an agent role. Changing it changes
+only issues created afterwards, like any workflow change.
+
+## How work merges
+
+When an issue reaches `merge-ready`, whoever's turn it is merges its branch
+into the main branch, in whatever style the repo uses: the reviewer, or the
+person when `approvals` lists merge-ready. A merge commit is a commit like
+any other, so its message needs a `Role:` line, for example:
+
+```text
+git merge --no-ff issue-12 -m "Merge issue 12" -m "Role: reviewer"
+```
+
+The commit hook does not hold the merged files to the merging role's lane:
+each was checked when it was committed. Then the merger records it:
+`andon issue move 12 done --as reviewer` (or `--as person`). Andon does not
+check that the branch was merged before this move.
 
 ## Changing andon for your repo
 

@@ -24,4 +24,16 @@ At `reviewing`:
    `Learned: none` after a return, or its tests no longer fail without its
    code on the current main.
 
+At `merge-ready`, when it is your turn (andon.yaml's `approvals` does not
+list merge-ready; `andon issue show N` says whose turn it is):
+
+1. Merge the branch into the main branch the way the repo merges: its pull
+   request's merge, or `git merge --no-ff`. Merge only on green: the
+   repo's CI, where it has one, must pass on the branch. A merge commit you
+   write carries `Role: reviewer`.
+2. Move the issue to `done`.
+
+When the person approves merges, stop at `merge-ready` and tell them it is
+ready.
+
 Your lane: lessons only. You do not fix code.

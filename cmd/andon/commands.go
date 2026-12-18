@@ -351,7 +351,7 @@ func commands() []command {
 			Synopsis: "[--next ROLE] [WORDS...]",
 			Summary:  "the open issues a person means, from their own words",
 			About: "Lists the open issues whose titles share words with WORDS, best match first, one line each with its state and whose turn it is. With no WORDS it lists every open issue (or every one waiting on --next). Words of under three letters and common words such as \"the\" are ignored.\n\n" +
-				"Use it when the person asks for something in plain words, such as \"make a plan for the PDF export\": turn what they ask into the role whose step it is (spec: pm, plan: architect, build: developer, test or reproduce: tester, review: reviewer, approve or merge: person), and find the issue. One match: say which and go on. Several: ask the person, proposing one. None: propose filing one with `andon issue new`.",
+				"Use it when the person asks for something in plain words, such as \"make a plan for the PDF export\": turn what they ask into the role whose step it is (spec: pm, plan: architect, build: developer, test or reproduce: tester, review or merge: reviewer, approve: person), and find the issue. One match: say which and go on. Several: ask the person, proposing one. None: propose filing one with `andon issue new`.",
 			Args:  []argDoc{{"WORDS", "What the person said, or its key words, unquoted or quoted, e.g. pdf export."}},
 			Flags: func(fs *flag.FlagSet) { (&findOpts{}).define(fs) },
 			Env:   []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},

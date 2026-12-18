@@ -169,3 +169,24 @@ func TestEachMissingSettingIsNamedSoThePersonCanFixIt(t *testing.T) {
 		})
 	}
 }
+
+// spec: B-WORKFLOW-03
+func TestAndonYAMLChoosesThePersonsApprovals(t *testing.T) {
+	c, err := Parse([]byte(minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Flow().Next("merge-ready"); got != "reviewer" {
+		t.Fatalf("by default merge-ready is %s's turn, want the reviewer's", got)
+	}
+	c, err = Parse([]byte(minimal + "approvals: [spec-review, merge-ready]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Flow().Next("merge-ready"); got != "person" {
+		t.Fatalf("approvals lists merge-ready, yet it is %s's turn", got)
+	}
+	if _, err := Parse([]byte(minimal + "approvals: [building]\n")); err == nil || !strings.Contains(err.Error(), "approvals: building") {
+		t.Fatalf("an approval of an agent's state was accepted: %v", err)
+	}
+}

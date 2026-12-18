@@ -91,6 +91,9 @@ type Config struct {
 	Roles map[string]Role `yaml:"roles,omitempty"`
 	// Workflow is the repo's workflow. Absent: the built-in one.
 	Workflow *tracker.Workflow `yaml:"workflow,omitempty"`
+	// Approvals are the person states where the person approves. Absent:
+	// the workflow's own (the built-in one: spec-review alone).
+	Approvals *[]string `yaml:"approvals,omitempty"`
 }
 
 // Lane is what a role may write.
@@ -121,10 +124,15 @@ func (c Config) RoleNames() []string {
 
 // Flow is the repo's workflow, ready to use: its own, or the built-in one.
 func (c Config) Flow() tracker.Workflow {
-	if c.Workflow == nil {
-		return tracker.Default()
+	w := tracker.Default()
+	if c.Workflow != nil {
+		w = *c.Workflow
 	}
-	return *c.Workflow
+	if c.Approvals != nil {
+		w.Approvals = slices.Clone(*c.Approvals)
+		w = w.WithActors()
+	}
+	return w
 }
 
 // PersonConfirmModes are the values person_confirm may take.
@@ -199,6 +207,11 @@ func Parse(raw []byte) (Config, error) {
 			return Config{}, err
 		}
 		c.Workflow = &w
+	}
+	if c.Approvals != nil {
+		if _, err := c.Flow().Ready(c.RoleNames()); err != nil {
+			return Config{}, err
+		}
 	}
 	return c, nil
 }

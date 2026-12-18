@@ -198,8 +198,18 @@ func settings(cfg config.Config) []byte {
 			line("    %s:", st)
 			line("      role: %s", s.Role)
 			line("      means: %s", q(s.Means))
+			if s.Agent != "" {
+				line("      agent: %s", s.Agent)
+			}
 		}
 	}
+	line("")
+	line("  # The person states where the person approves. A person state with an")
+	line("  # agent role that is not listed here is that agent's turn instead: by")
+	line("  # default the person approves each spec, and the reviewer merges. Add")
+	line("  # merge-ready to approve each merge yourself; a person state with no agent")
+	line("  # role is always yours.")
+	line("  approvals: %s", list(w.Approvals))
 	line("")
 	line("  # Each allowed move. The role whose turn it is in `from` makes it.")
 	line("  #   evidence: what it must hand over, any one of: file (a non-empty file),")

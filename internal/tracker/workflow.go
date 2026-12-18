@@ -42,6 +42,10 @@ var CheckNames = map[string]string{
 type State struct {
 	Role  string `yaml:"role" json:"role"`
 	Means string `yaml:"means" json:"means"`
+	// Agent, on a person state, is the role whose turn it is when the
+	// state is not in the workflow's approvals. A person state with no
+	// agent is always the person's.
+	Agent string `yaml:"agent,omitempty" json:"agent,omitempty"`
 }
 
 // Workflow is the graph an issue moves through. A repo keeps its own in
@@ -62,6 +66,9 @@ type Workflow struct {
 	// Moves are the allowed moves. The role whose turn it is in a move's
 	// from-state makes it.
 	Moves []Edge `yaml:"moves" json:"moves"`
+	// Approvals are the person states where the person approves. A person
+	// state that names an agent and is not listed is the agent's turn.
+	Approvals []string `yaml:"approvals,omitempty" json:"approvals,omitempty"`
 }
 
 // Default is the built-in workflow.
@@ -72,19 +79,22 @@ func Default() Workflow {
 		MaxReturns: 2,
 		MaxPasses:  5,
 		States: map[string]State{
-			"proposed":    {"pm", "a new feature or task, not yet specified"},
-			"specifying":  {"pm", "the pm is writing the spec"},
-			"spec-review": {"person", "the spec waits for the person's approval"},
-			"reported":    {"tester", "a new bug, not yet reproduced"},
-			"reproducing": {"tester", "the tester is writing a test that shows the bug"},
-			"cited":       {"pm", "the bug is reproduced; the pm must say which spec item it breaks"},
-			"approved":    {"architect", "the spec is agreed; the architect can plan"},
-			"planning":    {"architect", "the architect is deciding how to build it"},
-			"building":    {"developer", "the developer is writing the code and its tests"},
-			"verifying":   {"tester", "the tester is checking the result against the spec"},
-			"reviewing":   {"reviewer", "the reviewer is reading the whole change"},
-			"merge-ready": {"person", "everything passed; the person can merge"},
+			"proposed":    {"pm", "a new feature or task, not yet specified", ""},
+			"specifying":  {"pm", "the pm is writing the spec", ""},
+			"spec-review": {"person", "the spec waits for the person's approval", "pm"},
+			"reported":    {"tester", "a new bug, not yet reproduced", ""},
+			"reproducing": {"tester", "the tester is writing a test that shows the bug", ""},
+			"cited":       {"pm", "the bug is reproduced; the pm must say which spec item it breaks", ""},
+			"approved":    {"architect", "the spec is agreed; the architect can plan", ""},
+			"planning":    {"architect", "the architect is deciding how to build it", ""},
+			"building":    {"developer", "the developer is writing the code and its tests", ""},
+			"verifying":   {"tester", "the tester is checking the result against the spec", ""},
+			"reviewing":   {"reviewer", "the reviewer is reading the whole change", ""},
+			"merge-ready": {"person", "everything passed; it can be merged", "reviewer"},
 		},
+		// The person approves each spec; merging is the reviewer's unless
+		// a repo adds merge-ready here.
+		Approvals: []string{"spec-review"},
 		Moves: []Edge{
 			// Feature and task: spec first, approved by the person.
 			{From: "proposed", To: "specifying"},
@@ -147,8 +157,20 @@ func (w Workflow) Ready(roles []string) (Workflow, error) {
 		if name == NeedsPerson || name == Done {
 			bad = append(bad, fmt.Sprintf("states: %s is built in; do not list it", name))
 		}
-		if st := w.States[name]; !role(st.Role) {
+		st := w.States[name]
+		if !role(st.Role) {
 			bad = append(bad, fmt.Sprintf("states: %s belongs to %q, which is not a role in roles", name, st.Role))
+		}
+		if st.Agent != "" && (st.Role != "person" || st.Agent == "person" || !role(st.Agent)) {
+			bad = append(bad, fmt.Sprintf("states: %s names agent %q; only a person state names one, and it must be an agent role in roles", name, st.Agent))
+		}
+	}
+	for _, name := range w.Approvals {
+		switch st, ok := w.States[name]; {
+		case !ok:
+			bad = append(bad, fmt.Sprintf("approvals: %q is not a state", name))
+		case st.Role != "person":
+			bad = append(bad, fmt.Sprintf("approvals: %s is the %s's state; the person approves only in a person state", name, st.Role))
 		}
 	}
 	out := map[string]bool{}
@@ -195,7 +217,11 @@ func (w Workflow) Next(state string) string {
 	case Done:
 		return ""
 	}
-	return w.States[state].Role
+	st := w.States[state]
+	if st.Role == "person" && st.Agent != "" && !slices.Contains(w.Approvals, state) {
+		return st.Agent
+	}
+	return st.Role
 }
 
 // Has reports whether state is one of the workflow's states.

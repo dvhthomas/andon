@@ -4,8 +4,8 @@
 
 `andon` is a command-line tool. It runs software work the way a small
 team would: a PM agent writes the spec, an architect plans, a developer
-builds, a tester checks, a reviewer reviews, and you (the person) approve the
-spec and merge.
+builds, a tester checks, a reviewer reviews and merges, and you (the person)
+approve the spec. You can add other stops, such as approving each merge.
 
 The tool is the referee. Each piece of work is an issue, and the tool only
 lets an issue move to its next step when the evidence is there: a spec
@@ -125,8 +125,10 @@ andon guide                              # prints the whole process
 
 ## Your part, as the person
 
-You approve specs, merge finished work, and decide anything the rules send to
-you (an issue in `needs-person`). Agents cannot make these moves.
+You approve specs, and decide anything the rules send to you (an issue in
+`needs-person`). Agents cannot make these moves. By default the reviewer
+merges finished work on green; `approvals: [spec-review, merge-ready]` in
+andon.yaml makes each merge yours too.
 
 - `andon issue ready` lists open issues by whose turn it is; yours are
   under `person:`.

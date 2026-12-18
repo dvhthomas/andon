@@ -123,7 +123,9 @@ func Move(is Issue, w Workflow, to, actor string, p Proof, now time.Time) (Issue
 	if err != nil {
 		return is, "", err
 	}
-	if e.Actor != actor {
+	if e.Actor != actor && (actor != "person" || w.States[e.From].Role != "person") {
+		// The person may still make a move from a person state whose
+		// approval the repo turned off.
 		return is, "", fmt.Errorf("%s → %s is for %s, not %s", e.From, e.To, e.Actor, actor)
 	}
 	if err := satisfies(e, p); err != nil {
