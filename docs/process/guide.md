@@ -359,6 +359,20 @@ For Claude Code, the hook goes in the repo's .claude/settings.json file:
 }
 ```
 
+With that hook, the person can also make their own moves from inside the
+session. When the agent runs `andon issue move N STATE --as person`, guard
+answers Claude Code with `ask`, so Claude Code shows the person that exact
+command and waits. If they allow it, andon makes the move with no dialog
+and no terminal, and records it as confirmed in the harness's permission
+prompt. This works only in a permission mode that asks before commands run
+(`default`, `acceptEdits` or `plan`). In `auto`, `dontAsk` or
+`bypassPermissions` the move could run without the person seeing it, so
+guard refuses it there; the person confirms another way. guard also refuses
+a person move hidden behind variables or substitutions, and two in one
+command. Like the dialog, this is a speed bump: guard leaves a one-time pass
+in `.git/andon/` for the command it asked about, and an agent that wrote
+that pass some way guard cannot see could forge a confirmation.
+
 Other harnesses name the same idea differently (a "before tool" hook); give
 it the same command. Neither layer is a lock: an agent that deliberately
 skips the hook and forges the confirmation line can get past both. They make

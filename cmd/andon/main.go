@@ -1483,6 +1483,9 @@ func issueMove(s tracker.Backend, args []string) error {
 	case o.comment != "":
 		p.Approved = approval.Record()
 	case *as == "person":
+		if p.Prompted = takeHarnessPass(append([]string{"issue", "move"}, args...)); p.Prompted != "" {
+			break
+		}
 		if p.ActedFor, err = confirmPerson(moveQuestion(current, targets), mode); err != nil {
 			return err
 		}
@@ -1989,6 +1992,9 @@ func printIssue(is tracker.Issue, full bool) {
 		}
 		if e.Said != "" {
 			line += fmt.Sprintf("  [relayed by an agent: %q]", e.Said)
+		}
+		if e.Prompted != "" {
+			line += "  [confirmed " + text.OneLine(e.Prompted) + "]"
 		}
 		if e.Approved != "" {
 			line += "  [confirmed on GitHub: " + text.OneLine(e.Approved) + "]"
