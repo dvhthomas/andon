@@ -1030,3 +1030,24 @@ func TestReasonsTitlesAndTheTestingVariableAreCheckedToo(t *testing.T) {
 		t.Fatalf("issue show passed hand-edited text through:\n%q", out)
 	}
 }
+
+// spec: B-WORKFLOW-03
+func TestTheReviewerCanCommitAMerge(t *testing.T) {
+	labRepo(t)
+	mustGit(t, ".", "checkout", "-q", "-b", "issue-1")
+	commit(t, map[string]string{"impl.go": "package x\n\n// built\n"})
+	mustGit(t, ".", "checkout", "-q", "main")
+	commit(t, map[string]string{"other.go": "package x\n"})
+	mustGit(t, ".", "merge", "-q", "--no-ff", "--no-commit", "issue-1")
+	msg := filepath.Join(t.TempDir(), "msg")
+	mustWrite(t, msg, "Merge issue 1\n\nRole: reviewer\n")
+	if err := run([]string{"hook", "commit-msg", msg}); err != nil {
+		t.Fatalf("the reviewer's merge commit was refused: %v", err)
+	}
+	mustGit(t, ".", "merge", "--abort")
+	mustWrite(t, "impl.go", "package x\n\n// by hand\n")
+	mustGit(t, ".", "add", "-A")
+	if err := run([]string{"hook", "commit-msg", msg}); err == nil || !strings.Contains(err.Error(), "may not write") {
+		t.Fatalf("outside a merge the reviewer's lane was not kept: %v", err)
+	}
+}

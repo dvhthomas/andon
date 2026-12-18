@@ -266,7 +266,8 @@ func commands() []command {
 			Synopsis: "[--as ROLE] [--json] [PATH...]",
 			Summary:  "check an agent's edit before it happens, for a harness hook",
 			About: "Checks, before an agent's tool call runs, that it does not change the person's own files (andon.yaml, andon.json, andon/** and .githooks/**), does not write outside the agent's lane when its role is known, and does not commit or push without the repo's git hooks. It exits 0 when the call may go ahead, and 2 with the reason on stderr when it must not, the code most agent harnesses read as \"block this tool call\".\n\n" +
-				"Wire it into your agent harness as a hook that runs before every file edit and shell command, as `andon guard --json`; the guide's section on keeping agents out of the person's files shows how. Outside a git repo, or in a repo with no andon.yaml, it allows everything. It cannot see what a shell command writes; the commit hook catches that at commit time.",
+				"Wire it into your agent harness as a hook that runs before every file edit and shell command, as `andon guard --json`; the guide's section on keeping agents out of the person's files shows how. Outside a git repo, or in a repo with no andon.yaml, it allows everything. It cannot see what a shell command writes; the commit hook catches that at commit time.\n\n" +
+				"For the person's own move, a shell command `andon issue move N STATE --as person`, guard answers the harness with `ask` when the harness's permission_mode shows the person each command first (default, acceptEdits or plan): the harness shows the person that exact command, and if they allow it, andon makes the move with no dialog or terminal and records that they confirmed it in the prompt. In any other mode, or with none given, guard refuses the move, so the person makes it another way.",
 			Args:  []argDoc{{"PATH", "A file the agent is about to write, relative to the current directory or absolute. Give several to check them all; leave them out with --json."}},
 			Flags: func(fs *flag.FlagSet) { (&guardOpts{}).define(fs) },
 			Env:   []string{"ANDON_ROLE"},
@@ -274,6 +275,7 @@ func commands() []command {
 				{"andon guard andon.yaml", "refused: the person's own file"},
 				{"andon guard --as tester src/app.go", "refused: outside the tester's lane"},
 				{"andon guard --json", "the harness pipes the tool call in"},
+				{"andon guard --json < call.json", "a person move in a prompting mode: answers the harness with ask"},
 			},
 			Run: cmdGuard,
 		},
@@ -351,7 +353,7 @@ func commands() []command {
 			Synopsis: "[--next ROLE] [WORDS...]",
 			Summary:  "the open issues a person means, from their own words",
 			About: "Lists the open issues whose titles share words with WORDS, best match first, one line each with its state and whose turn it is. With no WORDS it lists every open issue (or every one waiting on --next). Words of under three letters and common words such as \"the\" are ignored.\n\n" +
-				"Use it when the person asks for something in plain words, such as \"make a plan for the PDF export\": turn what they ask into the role whose step it is (spec: pm, plan: architect, build: developer, test or reproduce: tester, review: reviewer, approve or merge: person), and find the issue. One match: say which and go on. Several: ask the person, proposing one. None: propose filing one with `andon issue new`.",
+				"Use it when the person asks for something in plain words, such as \"make a plan for the PDF export\": turn what they ask into the role whose step it is (spec: pm, plan: architect, build: developer, test or reproduce: tester, review or merge: reviewer, approve: person), and find the issue. One match: say which and go on. Several: ask the person, proposing one. None: propose filing one with `andon issue new`.",
 			Args:  []argDoc{{"WORDS", "What the person said, or its key words, unquoted or quoted, e.g. pdf export."}},
 			Flags: func(fs *flag.FlagSet) { (&findOpts{}).define(fs) },
 			Env:   []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},

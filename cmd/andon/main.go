@@ -964,9 +964,12 @@ func cmdHook(args []string) error {
 	if err != nil {
 		return err
 	}
+	// A merge brings in files each checked when they were committed, so
+	// whoever merges is not held to their lane for them.
+	_, merging := gitOut(".", "rev-parse", "-q", "--verify", "MERGE_HEAD")
 	var bad []string
 	for f := range strings.FieldsSeq(out) {
-		if !branch.MayWrite(cfg, role, f) {
+		if merging != nil && !branch.MayWrite(cfg, role, f) {
 			bad = append(bad, f)
 		}
 	}
@@ -1480,6 +1483,9 @@ func issueMove(s tracker.Backend, args []string) error {
 	case o.comment != "":
 		p.Approved = approval.Record()
 	case *as == "person":
+		if p.Prompted = takeHarnessPass(append([]string{"issue", "move"}, args...)); p.Prompted != "" {
+			break
+		}
 		if p.ActedFor, err = confirmPerson(moveQuestion(current, targets), mode); err != nil {
 			return err
 		}
@@ -1986,6 +1992,9 @@ func printIssue(is tracker.Issue, full bool) {
 		}
 		if e.Said != "" {
 			line += fmt.Sprintf("  [relayed by an agent: %q]", e.Said)
+		}
+		if e.Prompted != "" {
+			line += "  [confirmed " + text.OneLine(e.Prompted) + "]"
 		}
 		if e.Approved != "" {
 			line += "  [confirmed on GitHub: " + text.OneLine(e.Approved) + "]"

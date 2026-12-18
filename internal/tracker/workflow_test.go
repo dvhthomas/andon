@@ -122,3 +122,66 @@ func TestAChangedWorkflowHasADifferentFingerprint(t *testing.T) {
 		t.Fatal("fingerprints do not follow the workflow")
 	}
 }
+
+// spec: B-WORKFLOW-03
+func TestByDefaultThePersonApprovesOnlyTheSpec(t *testing.T) {
+	w := Default()
+	if got := w.Next("spec-review"); got != "person" {
+		t.Fatalf("spec-review is %s's turn; the person approves every spec", got)
+	}
+	if got := w.Next("merge-ready"); got != "reviewer" {
+		t.Fatalf("merge-ready is %s's turn; with no merge approval the reviewer merges", got)
+	}
+	now := time.Now()
+	is := Issue{ID: 1, Type: "feature", State: "merge-ready"}
+	if is, _, err := Move(is, w, Done, "reviewer", Proof{}, now); err != nil || is.State != Done {
+		t.Fatalf("the reviewer could not finish a merged issue: %v", err)
+	}
+	if _, _, err := Move(is, w, Done, "person", Proof{}, now); err != nil {
+		t.Fatalf("the person may still make a move whose approval is off: %v", err)
+	}
+	if _, _, err := Move(Issue{ID: 2, State: "spec-review"}, w, "approved", "pm", Proof{}, now); err == nil {
+		t.Fatal("the pm approved its own spec")
+	}
+}
+
+// spec: B-WORKFLOW-03
+func TestApprovalsAddOrRemoveThePersonsStops(t *testing.T) {
+	w := Default()
+	w.Approvals = []string{"spec-review", "merge-ready"}
+	w = w.WithActors()
+	if got := w.Next("merge-ready"); got != "person" {
+		t.Fatalf("approvals lists merge-ready, yet it is %s's turn", got)
+	}
+	if _, _, err := Move(Issue{ID: 1, State: "merge-ready"}, w, Done, "reviewer", Proof{}, time.Now()); err == nil {
+		t.Fatal("the reviewer merged past the person's merge approval")
+	}
+	w.Approvals = []string{}
+	w = w.WithActors()
+	if got := w.Next("spec-review"); got != "pm" {
+		t.Fatalf("with no approvals spec-review is %s's turn, want the pm's", got)
+	}
+	if a, b := Default(), w; a.Equal(b) {
+		t.Fatal("a workflow with other approvals has the same fingerprint")
+	}
+}
+
+// spec: B-WORKFLOW-03
+func TestAnApprovalMustNameAPersonState(t *testing.T) {
+	w := Default()
+	w.Approvals = []string{"building", "limbo"}
+	_, err := w.Ready(builtinRoles)
+	if err == nil {
+		t.Fatal("accepted approvals for states that are not the person's")
+	}
+	for _, want := range []string{`approvals: building is the developer's state`, `approvals: "limbo" is not a state`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("want %q in:\n%v", want, err)
+		}
+	}
+	w = Default()
+	w.States["merge-ready"] = State{Role: "person", Means: "x", Agent: "designer"}
+	if _, err := w.Ready(builtinRoles); err == nil || !strings.Contains(err.Error(), `merge-ready names agent "designer"`) {
+		t.Fatalf("an unknown agent role was accepted: %v", err)
+	}
+}

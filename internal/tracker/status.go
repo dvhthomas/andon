@@ -39,6 +39,9 @@ func StatusFor(is Issue, w Workflow, approver string) string {
 		if e.Said != "" {
 			fmt.Fprintf(&b, "\nRelayed by an agent, as the person's words:\n\n%s\n", text.Fence(e.Said))
 		}
+		if e.Prompted != "" {
+			fmt.Fprintf(&b, "\nConfirmed %s\n", e.Prompted)
+		}
 		if e.Approved != "" {
 			fmt.Fprintf(&b, "\nConfirmed on GitHub: %s\n", e.Approved)
 		}

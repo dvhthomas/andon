@@ -34,6 +34,7 @@ type toolCall struct {
 	Paths   []string
 	Command string
 	Dir     string
+	Mode    string // the harness's permission_mode, when it sends one
 }
 
 // readToolCall collects every file path and shell command in a harness's
@@ -57,6 +58,8 @@ func readToolCall(r io.Reader) (toolCall, error) {
 					c.Command += s + "\n"
 				case isString && k == "cwd":
 					c.Dir = s
+				case isString && k == "permission_mode":
+					c.Mode = s
 				default:
 					walk(val)
 				}
@@ -87,6 +90,8 @@ func guardProblems(cfg config.Config, root, role string, c toolCall) []string {
 		switch {
 		case branch.Guarded(rel):
 			out = append(out, rel+" is the person's own file (andon's settings, role instructions or hooks); no agent changes it. Stop and ask the person to make this change")
+		case rel == ".git" || strings.HasPrefix(rel, ".git/"):
+			out = append(out, rel+" is one of git's own files, where andon keeps its records and the person's one-time pass; no agent edits it")
 		case role != "" && !branch.MayWrite(cfg, role, rel):
 			out = append(out, fmt.Sprintf("%s is outside the %s role's lane; `andon roles` lists what each role may write. If the work needs this file, hand the issue on or ask the person", rel, role))
 		}
@@ -157,6 +162,12 @@ func cmdGuard(args []string) error {
 	if role == "" {
 		role = os.Getenv("ANDON_ROLE")
 	}
+	return guard(c, role, os.Stdout)
+}
+
+// guard checks one tool call for an agent playing role (empty: any agent)
+// and, for the person's own move, prints the harness's answer to out.
+func guard(c toolCall, role string, out io.Writer) error {
 	dir := c.Dir
 	if dir == "" {
 		dir = "."
@@ -178,8 +189,23 @@ func cmdGuard(args []string) error {
 	if role != "" && !slices.Contains(cfg.RoleNames(), role) {
 		return fmt.Errorf("unknown role %q; this repo's roles are %s", role, strings.Join(cfg.RoleNames(), ", "))
 	}
-	if problems := guardProblems(cfg, root, role, c); len(problems) > 0 {
+	clearHarnessPass(root) // any tool call after a prompt the person refused
+	problems := guardProblems(cfg, root, role, c)
+	move, moveProblem := personMove(c.Command)
+	if moveProblem != "" {
+		problems = append(problems, moveProblem)
+	}
+	if move != nil && !slices.Contains(promptingModes, c.Mode) {
+		problems = append(problems, fmt.Sprintf("this is the person's own move, and the harness's permission mode (%q) does not ask the person before a command runs, so andon cannot show it to them here. The person runs it in their own terminal or confirms it the way andon.yaml's person_confirm says; stop and ask them", c.Mode))
+	}
+	if len(problems) > 0 {
 		return refusal{"refused: " + strings.Join(problems, "; ")}
 	}
-	return nil
+	if move == nil {
+		return nil
+	}
+	if err := writeHarnessPass(root, move, c.Mode); err != nil {
+		return err
+	}
+	return askThePerson(out, move)
 }
