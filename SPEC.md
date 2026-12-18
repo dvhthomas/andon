@@ -388,6 +388,23 @@ writes the built-in workflow there. A workflow that cannot work (a move from
 or to an unknown state, a state with no way out, an unknown role, evidence
 kind or check) is refused when the file is read.
 
+### B-WORKFLOW-03 The person approves the spec; every other stop is opt-in
+A person state may name, as `agent:`, the role that takes its turn when the
+person's approval there is off. andon.yaml's `approvals` lists the states
+where the person approves; left out, it is the workflow's own `approvals`,
+which in the built-in workflow is `spec-review` alone. So by default the
+person approves each spec and nothing else: at `merge-ready` the reviewer
+merges the branch, once its gate is green, and moves the issue to done.
+`approvals: [spec-review, merge-ready]` brings the merge stop back, and
+`approvals: []` removes every person stop that names an agent role. A
+person state that names no agent role is always the person's, so a
+workflow written before this keeps every stop it had. A listed state that
+is not a person state is refused when the file is read. The workflow an
+issue saves (B-WORKFLOW-02) carries its approvals. The commit hook lets
+whoever merges make the merge commit: in a merge it does not hold the
+merged files to the committing role's lane, since each was checked when it
+was committed, and still scans them for credentials.
+
 ### B-WORKFLOW-02 An issue finishes under the workflow it started with
 When an issue is created, andon saves a copy of the repo's workflow in
 the evidence store and records its fingerprint on the issue. Every move and
@@ -445,6 +462,7 @@ the person's own files, write outside the agent's lane when its role is
 known, or commit or push without the repo's git hooks. It reads paths as
 arguments or a harness's tool call as JSON on stdin, and allows everything
 outside an andon repo.
+It also refuses an edit to git's own files under `.git/`.
 
 ### B-VERSION-01 The binary says which version it is
 `andon version` and `--version` print the version as its tag is written
@@ -539,6 +557,25 @@ moves. In any other mode `--comment` is refused. The issue's description
 tells the person they can comment `/approve` or `/revise <reason>`.
 person_github must be a GitHub login; github mode without it or without a
 GitHub tracker is refused when andon.yaml is read.
+
+### I-PERSON-04 The person can confirm a move in the harness's own prompt
+When `andon guard --json` reads a shell tool call that runs `andon issue
+move ... --as person`, and the harness's `permission_mode` is one that asks
+the person (`default`, `acceptEdits` or `plan`), it answers with the
+harness's `ask` decision, naming the move, so the harness shows the person
+the exact command to allow or refuse. It also leaves a one-time pass for
+that command's exact arguments in the repo's git directory
+(`andon/harness-pass`). andon then makes the person move with no dialog and
+no terminal when the pass matches its own arguments and is less than ten
+minutes old, removes it, and records the move as `in the harness's
+permission prompt (<mode> mode)`, shown in `issue show` and the issue's
+description. Every other tool call guard reads removes the pass first, so
+a refused prompt leaves nothing behind. Guard refuses, rather than asks, a
+person move in any other mode (`auto`, `dontAsk`, `bypassPermissions`, or
+none given), one written with variables, substitutions or redirections it
+cannot read, and any shell command that names the pass file. This needs no
+setting. Like the dialog it is a speed bump: an agent that writes the pass
+some way guard cannot see can forge it.
 
 ### I-INPUT-02 A confirmation dialog shows its question as data
 The question in a confirmation dialog, which names the issue's title, is
