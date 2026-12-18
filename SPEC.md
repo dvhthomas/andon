@@ -336,6 +336,13 @@ and sub-issues. Evidence files stay in the evidence folder (B-TRACK-05),
 and the record keeps their hashes. Agents change issues only through
 `andon`.
 
+### B-TRACK-08 The GitHub tracker needs only `gh api`
+Every call the GitHub tracker makes is `gh api` against GitHub's REST API:
+listing, creating, commenting, labelling, closing, dependencies and
+sub-issues. Agent sandboxes that refuse gh's other commands still allow
+`gh api`, so an agent there can file and move issues. Values andon sends
+(titles, bodies, records) go as JSON on standard input, never as arguments.
+
 ### B-TRACK-02 A change made around andon on GitHub is found
 `andon audit` reports, for each GitHub issue: a record comment that was
 edited or deleted, a state label added or removed that the record does not
