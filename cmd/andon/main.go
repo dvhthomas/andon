@@ -1144,7 +1144,7 @@ func store() (tracker.Backend, error) {
 		return nil, usageErr("for example github:my-org/my-app; for a folder instead, give its path", "the tracker %s (from %s) names no GitHub repository: after github: it needs OWNER/REPO", where, from)
 	}
 	gh := tracker.GitHub{Repo: repo, Run: tracker.GHCLI, Flow: workflowOf}
-	if cfg, err := config.Load("."); err == nil && cfg.Confirm() == "github" {
+	if cfg, err := config.Load("."); err == nil && cfg.PersonGitHub != "" {
 		gh.Approver = cfg.PersonGitHub
 	}
 	return gh, nil
@@ -2350,8 +2350,8 @@ func commentConfirms(s tracker.Backend, is tracker.Issue, w tracker.Workflow, to
 	if err != nil {
 		return tracker.Approval{}, err
 	}
-	if cfg.Confirm() != "github" {
-		return tracker.Approval{}, fmt.Errorf("this repo's andon.yaml has person_confirm: %s, so a comment (--comment) cannot make the person's move: that needs person_confirm: github, which only the person sets", cfg.Confirm())
+	if cfg.PersonGitHub == "" {
+		return tracker.Approval{}, fmt.Errorf("this repo's andon.yaml names no person_github, so a comment (--comment) cannot make the person's move: andon would not know whose comment counts. Only the person sets it")
 	}
 	id, err := commentID(ref)
 	if err != nil {

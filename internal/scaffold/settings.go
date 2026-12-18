@@ -127,6 +127,8 @@ func settings(cfg config.Config) []byte {
 	line("#             GitHub says who wrote it, and marks a comment an app such")
 	line("#             as an agent's posted, so a relayed one shows as relayed.")
 	line("#             Needs tracker: github:OWNER/REPO.")
+	line("# person_github, the person's GitHub login, makes their /approve and")
+	line("# /revise comments count in any mode, e.g. with agent: chat or comment.")
 	line("# Committing a change to this file always needs the dialog or terminal.")
 	if cfg.PersonConfirm != "" {
 		line("person_confirm: %s", q(cfg.PersonConfirm))

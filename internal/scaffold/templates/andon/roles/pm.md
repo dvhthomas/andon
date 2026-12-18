@@ -21,8 +21,8 @@ so a past mistake is not specified again.
   what the spec says, and ask whether to approve it. Approving is their move:
   when they answer and andon.yaml has `person_confirm: agent`, relay their
   exact words with `andon issue move <N> approved --as person --said -`,
-  their words on standard input. With `person_confirm: github`, the person
-  may instead comment `/approve` (or `/revise` and a reason) on the issue;
+  their words on standard input. When andon.yaml names `person_github`, the
+  person may instead comment `/approve` (or `/revise` and a reason) on the issue;
   make the move with `--comment <its URL>`, and if they approve in your
   chat, post that comment for them with their words under it. Otherwise run
   the move without `--said` so andon asks them in a dialog.

@@ -111,15 +111,17 @@ andon refuses agent moves on an issue whose record does not hold up:
 
 ### Approving with a comment
 
-With `person_confirm: github` and `person_github: <your login>` in
-andon.yaml, you can make your move on the issue itself: comment `/approve`
+With `person_github: <your login>` in andon.yaml (and a GitHub tracker),
+whatever `person_confirm` says, you can make your move on the issue itself: comment `/approve`
 to move it on, or `/revise <reason>` to send it back. The comment changes
 nothing by itself. An agent, or a workflow that runs on new comments, then
 runs `andon issue move N STATE --as person --comment <its URL>`, and andon
 checks the comment on GitHub before it records the move. You can comment
 from github.com, the mobile app, Slack's GitHub app, or `gh`. If you ask an
 agent in chat to approve, it posts the comment for you; GitHub marks it as
-posted through the agent's app, and the record says it was relayed.
+posted through the agent's app, and the record says it was relayed. With
+`person_confirm: agent` as well, an agent can instead relay what you said
+in chat with `--said`, so you approve whichever way is to hand.
 
 Ordinary comments are fine: people and agents may discuss an issue in
 comments; andon reads only its own records.
