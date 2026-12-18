@@ -121,11 +121,20 @@ func settings(cfg config.Config) []byte {
 	line("#             agent: a lying agent can forge the words, and the record")
 	line("#             only shows that it did. A dialog is a speed bump too: an")
 	line("#             agent that can click the screen can click it.")
+	line("#   github    as dialog, and a comment on the GitHub issue by the login")
+	line("#             in person_github also makes the move: /approve to move it")
+	line("#             on, /revise and a reason to send it back (--comment).")
+	line("#             GitHub says who wrote it, and marks a comment an app such")
+	line("#             as an agent's posted, so a relayed one shows as relayed.")
+	line("#             Needs tracker: github:OWNER/REPO.")
 	line("# Committing a change to this file always needs the dialog or terminal.")
 	if cfg.PersonConfirm != "" {
 		line("person_confirm: %s", q(cfg.PersonConfirm))
 	} else {
 		line("# person_confirm: dialog")
+	}
+	if cfg.PersonGitHub != "" {
+		line("person_github: %s", q(cfg.PersonGitHub))
 	}
 	line("")
 	line("# The standing spec: what the product must do today, one item per heading.")

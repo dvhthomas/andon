@@ -336,6 +336,13 @@ and sub-issues. Evidence files stay in the evidence folder (B-TRACK-05),
 and the record keeps their hashes. Agents change issues only through
 `andon`.
 
+### B-TRACK-08 The GitHub tracker needs only `gh api`
+Every call the GitHub tracker makes is `gh api` against GitHub's REST API:
+listing, creating, commenting, labelling, closing, dependencies and
+sub-issues. Agent sandboxes that refuse gh's other commands still allow
+`gh api`, so an agent there can file and move issues. Values andon sends
+(titles, bodies, records) go as JSON on standard input, never as arguments.
+
 ### B-TRACK-02 A change made around andon on GitHub is found
 `andon audit` reports, for each GitHub issue: a record comment that was
 edited or deleted, a state label added or removed that the record does not
@@ -513,6 +520,25 @@ setting on for itself. The hook marks the commit
 `Person-Confirmed:`, and the audit reports every person commit to those files
 since adoption without the mark: one that skipped the hook, or was amended
 with nothing new staged (git does not tell the hook it is an amend).
+
+### I-PERSON-03 The person can confirm a move with a comment on the issue
+With `person_confirm: github`, `person_github: <login>` and a GitHub
+tracker, `andon issue move N STATE --as person --comment <ID or URL>` makes
+the person's move when andon reads that comment from GitHub and finds it:
+written by that login (any letter case), on issue N, after the issue's
+latest andon record, with a first line that starts `/approve` for a move on
+or `/revise <reason of three words or more>` for a move back (the reason is
+then the move's). Anything else is refused and nothing changes, e.g.
+`comment ... is by @mallory; only @dvhthomas, the person named in
+andon.yaml, confirms a person move`. The comment's link is recorded on the
+move as `/approve by @login: <url>` and shown in `issue show` and the
+issue's description; one posted through an app (an agent's) adds
+`(posted through the <app> app, relayed for the person)`. A comment
+written before the last move confirms nothing, so no comment confirms two
+moves. In any other mode `--comment` is refused. The issue's description
+tells the person they can comment `/approve` or `/revise <reason>`.
+person_github must be a GitHub login; github mode without it or without a
+GitHub tracker is refused when andon.yaml is read.
 
 ### I-INPUT-02 A confirmation dialog shows its question as data
 The question in a confirmation dialog, which names the issue's title, is

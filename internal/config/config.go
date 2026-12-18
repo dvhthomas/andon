@@ -14,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -70,9 +71,13 @@ type Config struct {
 	// problems, and only the pass cap stops a build.
 	FailureLine string `yaml:"failure_line,omitempty"`
 	// PersonConfirm is how the person confirms their moves: "dialog" (the
-	// default), "terminal", or "agent", which also lets an agent relay the
-	// person's words. See PersonConfirmModes.
+	// default), "terminal", "agent", which also lets an agent relay the
+	// person's words, or "github", which also takes a comment the person
+	// wrote on the issue. See PersonConfirmModes.
 	PersonConfirm string `yaml:"person_confirm,omitempty"`
+	// PersonGitHub is the person's GitHub login. With person_confirm:
+	// github, a comment by this login can confirm their move.
+	PersonGitHub string `yaml:"person_github,omitempty"`
 	// Red runs the tests when andon checks that a branch's tests fail
 	// without its code. Default: the gate.
 	Red []string `yaml:"red,omitempty"`
@@ -123,7 +128,10 @@ func (c Config) Flow() tracker.Workflow {
 }
 
 // PersonConfirmModes are the values person_confirm may take.
-var PersonConfirmModes = []string{"dialog", "terminal", "agent"}
+var PersonConfirmModes = []string{"dialog", "terminal", "agent", "github"}
+
+// githubLogin is what GitHub allows in a user name.
+var githubLogin = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$`)
 
 // Confirm is how the person confirms a move: PersonConfirm, or "dialog".
 func (c Config) Confirm() string {
@@ -204,6 +212,17 @@ func (c Config) Validate() error {
 	}
 	if c.PersonConfirm != "" && !slices.Contains(PersonConfirmModes, c.PersonConfirm) {
 		return fmt.Errorf("%s: person_confirm is %q; it must be one of %s", FileName, c.PersonConfirm, strings.Join(PersonConfirmModes, ", "))
+	}
+	if c.PersonGitHub != "" && !githubLogin.MatchString(c.PersonGitHub) {
+		return fmt.Errorf("%s: person_github %q is not a GitHub login: write it without @, e.g. person_github: octocat", FileName, c.PersonGitHub)
+	}
+	if c.PersonConfirm == "github" {
+		switch {
+		case c.PersonGitHub == "":
+			return fmt.Errorf("%s: person_confirm: github takes the person's comments on an issue, so person_github must name their GitHub login, e.g. person_github: octocat", FileName)
+		case !strings.HasPrefix(c.Tracker, "github:"):
+			return fmt.Errorf("%s: person_confirm: github reads the person's comments on GitHub issues, so it needs tracker: github:OWNER/REPO", FileName)
+		}
 	}
 	switch {
 	case c.Name == "":

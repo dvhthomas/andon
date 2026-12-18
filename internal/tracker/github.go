@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/dvhthomas/andon/internal/trace"
 	"io"
+	"net/url"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -14,7 +15,9 @@ import (
 	"time"
 )
 
-// GitHub keeps issues in a GitHub repo, through the gh CLI. Andon is
+// GitHub keeps issues in a GitHub repo, through `gh api` (GitHub's REST
+// API) and nothing else: agent sandboxes that block gh's other commands
+// still allow it. Andon is
 // its only writer (docs/adr/2026-12-13-andon-writes-to-the-tracker.md):
 //
 //   - each issue is a GitHub issue labelled `andon` and `andon:<state>`;
@@ -31,6 +34,9 @@ type GitHub struct {
 	// Flow is the workflow an issue follows, for the plain-language status
 	// in its description. Nil: the built-in workflow.
 	Flow func(Issue) (Workflow, error)
+	// Approver is the person's GitHub login when they confirm moves with a
+	// comment (person_confirm: github); the description then says so.
+	Approver string
 }
 
 // Backend is what andon needs from a tracker. Local and GitHub are the
@@ -64,16 +70,54 @@ func (g GitHub) gh(stdin []byte, args ...string) ([]byte, error) {
 	return out, nil
 }
 
+// api runs one REST call. A non-nil body is sent as JSON on standard input,
+// so no value in it is ever read as a gh argument; jq, if given, shapes the
+// answer.
+func (g GitHub) api(method, path string, body any, jq string) ([]byte, error) {
+	args := []string{"api", "-X", method, path}
+	var stdin []byte
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		stdin = raw
+		args = append(args, "--input", "-")
+	}
+	if jq != "" {
+		args = append(args, "--jq", jq)
+	}
+	return g.gh(stdin, args...)
+}
+
+const labelDescription = "managed by andon; change it only with `andon issue move`"
+
+// ensureLabel creates the label, or, when it exists, sets its description.
 func (g GitHub) ensureLabel(name string) error {
-	_, err := g.gh(nil, "label", "create", name, "--repo", g.Repo, "--force",
-		"--description", "managed by andon; change it only with `andon issue move`")
+	_, err := g.api("POST", fmt.Sprintf("repos/%s/labels", g.Repo),
+		map[string]string{"name": name, "color": "ededed", "description": labelDescription}, "")
+	if err == nil || !strings.Contains(err.Error(), "HTTP 422") {
+		return err
+	}
+	_, err = g.api("PATCH", fmt.Sprintf("repos/%s/labels/%s", g.Repo, url.PathEscape(name)),
+		map[string]string{"description": labelDescription}, "")
 	return err
+}
+
+// issueID is the id GitHub links issues by (dependencies, sub-issues),
+// which is not the issue's number.
+func (g GitHub) issueID(n int) (int64, error) {
+	out, err := g.api("GET", fmt.Sprintf("repos/%s/issues/%d", g.Repo, n), nil, ".id")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
 }
 
 // All reads every issue andon manages in the repo.
 func (g GitHub) All() ([]Issue, error) {
-	out, err := g.gh(nil, "issue", "list", "--repo", g.Repo, "--label", baseLabel, "--state", "all",
-		"--limit", "10000", "--json", "number", "--jq", ".[].number")
+	out, err := g.gh(nil, "api", "-X", "GET", fmt.Sprintf("repos/%s/issues?labels=%s&state=all&per_page=100", g.Repo, baseLabel),
+		"--paginate", "--jq", ".[] | select(.pull_request == null) | .number")
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +158,7 @@ const recentWindow = 20
 // not have, then those numbered above the newest, up to the first number
 // GitHub has not used yet.
 func (g GitHub) recent(listed []int) ([]int, error) {
-	raw, err := g.Run(nil, "api", fmt.Sprintf("repos/%s/issues?state=all&sort=created&direction=desc&per_page=%d", g.Repo, recentWindow),
+	raw, err := g.Run(nil, "api", "-X", "GET", fmt.Sprintf("repos/%s/issues?state=all&sort=created&direction=desc&per_page=%d", g.Repo, recentWindow),
 		"--jq", `.[] | {n: .number, labels: [.labels[].name], pr: (.pull_request != null)}`)
 	if err != nil {
 		return nil, fmt.Errorf("gh api newest issues: %w: %s", err, bytes.TrimSpace(raw))
@@ -151,7 +195,7 @@ func (g GitHub) recent(listed []int) ([]int, error) {
 func (g GitHub) unlisted(n int) ([]int, error) {
 	var out []int
 	for ; ; n++ {
-		raw, err := g.Run(nil, "api", fmt.Sprintf("repos/%s/issues/%d", g.Repo, n),
+		raw, err := g.Run(nil, "api", "-X", "GET", fmt.Sprintf("repos/%s/issues/%d", g.Repo, n),
 			"--jq", `{labels: [.labels[].name], pr: (.pull_request != null)}`)
 		switch {
 		case err != nil && bytes.Contains(raw, []byte("HTTP 404")):
@@ -183,7 +227,7 @@ type comment struct {
 }
 
 func (g GitHub) records(id int) ([]comment, error) {
-	out, err := g.gh(nil, "api", fmt.Sprintf("repos/%s/issues/%d/comments", g.Repo, id), "--paginate",
+	out, err := g.gh(nil, "api", "-X", "GET", fmt.Sprintf("repos/%s/issues/%d/comments", g.Repo, id), "--paginate",
 		"--jq", ".[] | {id, body, created_at, updated_at}")
 	if err != nil {
 		return nil, err
@@ -245,7 +289,7 @@ func (g GitHub) post(is Issue) error {
 	if err != nil {
 		return err
 	}
-	_, err = g.gh(body, "issue", "comment", strconv.Itoa(is.ID), "--repo", g.Repo, "--body-file", "-")
+	_, err = g.api("POST", fmt.Sprintf("repos/%s/issues/%d/comments", g.Repo, is.ID), map[string]string{"body": string(body)}, "")
 	return err
 }
 
@@ -258,17 +302,22 @@ func (g GitHub) Create(fn func(id int) Issue) (Issue, error) {
 			return Issue{}, err
 		}
 	}
-	out, err := g.gh(nil, "issue", "create", "--repo", g.Repo, "--title", draft.Title,
-		"--body", "Managed by `andon`. Its state and history are andon record comments below; change it only with `andon issue move`.",
-		"--label", baseLabel, "--label", stateLabel(draft.State))
+	out, err := g.api("POST", fmt.Sprintf("repos/%s/issues", g.Repo), map[string]any{
+		"title":  draft.Title,
+		"body":   "Managed by `andon`. Its state and history are andon record comments below; change it only with `andon issue move`.",
+		"labels": []string{baseLabel, stateLabel(draft.State)},
+	}, "{number, id}")
 	if err != nil {
 		return Issue{}, err
 	}
-	url := strings.TrimSpace(string(out))
-	n, err := strconv.Atoi(url[strings.LastIndex(url, "/")+1:])
-	if err != nil {
-		return Issue{}, fmt.Errorf("gh issue create printed %q, not an issue URL", url)
+	var made struct {
+		Number int
+		ID     int64
 	}
+	if err := json.Unmarshal(bytes.TrimSpace(out), &made); err != nil || made.Number == 0 {
+		return Issue{}, fmt.Errorf("creating an issue returned %q, not an issue", bytes.TrimSpace(out))
+	}
+	n := made.Number
 	is := fn(n)
 	is.ID, is.Version = n, 1
 	if err := g.post(is); err != nil {
@@ -277,19 +326,17 @@ func (g GitHub) Create(fn func(id int) Issue) (Issue, error) {
 	if err := g.sync(is); err != nil {
 		return is, err
 	}
-	if len(is.BlockedBy) > 0 || is.Parent != 0 {
-		args := []string{"issue", "edit", strconv.Itoa(n), "--repo", g.Repo}
-		if len(is.BlockedBy) > 0 {
-			var ids []string
-			for _, b := range is.BlockedBy {
-				ids = append(ids, strconv.Itoa(b))
-			}
-			args = append(args, "--add-blocked-by", strings.Join(ids, ","))
+	for _, b := range is.BlockedBy {
+		id, err := g.issueID(b)
+		if err != nil {
+			return is, err
 		}
-		if is.Parent != 0 {
-			args = append(args, "--parent", strconv.Itoa(is.Parent))
+		if _, err := g.api("POST", fmt.Sprintf("repos/%s/issues/%d/dependencies/blocked_by", g.Repo, n), map[string]int64{"issue_id": id}, ""); err != nil {
+			return is, err
 		}
-		if _, err := g.gh(nil, args...); err != nil {
+	}
+	if is.Parent != 0 {
+		if _, err := g.api("POST", fmt.Sprintf("repos/%s/issues/%d/sub_issues", g.Repo, is.Parent), map[string]int64{"sub_issue_id": made.ID}, ""); err != nil {
 			return is, err
 		}
 	}
@@ -334,7 +381,7 @@ type ghMeta struct {
 }
 
 func (g GitHub) meta(id int) (ghMeta, error) {
-	raw, err := g.gh(nil, "api", fmt.Sprintf("repos/%s/issues/%d", g.Repo, id), "--jq", "{state, labels: [.labels[].name]}")
+	raw, err := g.api("GET", fmt.Sprintf("repos/%s/issues/%d", g.Repo, id), nil, "{state, labels: [.labels[].name]}")
 	if err != nil {
 		return ghMeta{}, err
 	}
@@ -359,25 +406,24 @@ func (g GitHub) sync(is Issue) error {
 			return err
 		}
 	}
+	// The labels are set whole: every label the issue has that is not a
+	// stale state label, plus the record's.
 	want := stateLabel(is.State)
-	args := []string{"issue", "edit", strconv.Itoa(is.ID), "--repo", g.Repo, "--body-file", "-"}
+	labels := []string{}
 	for _, l := range m.Labels {
-		if strings.HasPrefix(l, statePrefix) && l != want {
-			args = append(args, "--remove-label", l)
+		if !strings.HasPrefix(l, statePrefix) || l == want {
+			labels = append(labels, l)
 		}
 	}
-	if !slices.Contains(m.Labels, want) {
-		args = append(args, "--add-label", want)
+	if !slices.Contains(labels, want) {
+		labels = append(labels, want)
 	}
-	if _, err := g.gh([]byte(Status(is, w)), args...); err != nil {
-		return err
+	state := "open"
+	if is.State == Done {
+		state = "closed"
 	}
-	switch closed, done := m.State == "closed", is.State == "done"; {
-	case done && !closed:
-		_, err = g.gh(nil, "issue", "close", strconv.Itoa(is.ID), "--repo", g.Repo)
-	case closed && !done:
-		_, err = g.gh(nil, "issue", "reopen", strconv.Itoa(is.ID), "--repo", g.Repo)
-	}
+	_, err = g.api("PATCH", fmt.Sprintf("repos/%s/issues/%d", g.Repo, is.ID),
+		map[string]any{"body": StatusFor(is, w, g.Approver), "labels": labels, "state": state}, "")
 	return err
 }
 
@@ -430,7 +476,7 @@ func (g GitHub) Verify(is Issue) []string {
 	}
 
 	// Every state label added must be a state the records entered, in order.
-	tl, err := g.gh(nil, "api", fmt.Sprintf("repos/%s/issues/%d/timeline", g.Repo, is.ID), "--paginate",
+	tl, err := g.gh(nil, "api", "-X", "GET", fmt.Sprintf("repos/%s/issues/%d/timeline", g.Repo, is.ID), "--paginate",
 		"--jq", `.[] | select(.event == "labeled" or .event == "unlabeled") | {event, label: .label.name, created_at}`)
 	if err != nil {
 		return append(out, err.Error())
