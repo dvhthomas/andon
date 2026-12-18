@@ -65,7 +65,9 @@ tracker: "github:OWNER/REPO"
 
 `gh auth status` must show gh logged in.
 
-`gh` 2.94 or newer is needed, for issue dependencies and sub-issues.
+andon talks to GitHub only through `gh api`, GitHub's REST API. Agent
+sandboxes that refuse gh's other commands (`gh issue`, `gh pr`) still allow
+it, so cloud agents can file and move issues too.
 
 What andon writes, so you can read it on GitHub:
 

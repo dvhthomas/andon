@@ -3,6 +3,7 @@ package tracker
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,14 +80,6 @@ func (f *fakeGH) label(is *fakeIssue, name string, add bool) {
 	}
 }
 
-func (f *fakeGH) issue(n string) *fakeIssue {
-	id, err := strconv.Atoi(n)
-	if err != nil || f.issues[id] == nil {
-		f.t.Fatalf("no issue %q", n)
-	}
-	return f.issues[id]
-}
-
 func lines(vs ...any) []byte {
 	var b strings.Builder
 	for _, v := range vs {
@@ -97,97 +90,159 @@ func lines(vs ...any) []byte {
 	return []byte(b.String())
 }
 
+// Run answers gh the way GitHub's REST API would. Only `gh api` is known:
+// cloud agent sessions allow nothing else, so a porcelain command such as
+// `gh issue create` fails the test. --jq filters are not run; the fake
+// answers in the shape each filter asks for.
 func (f *fakeGH) Run(stdin []byte, args ...string) ([]byte, error) {
 	f.calls++
-	if slices.Contains(args, "--repo") && flag(args, "--repo")[0] != "lab/issues" {
+	if args[0] != "api" {
+		f.t.Fatalf("gh %v: andon may call only `gh api`, which every agent environment allows", args)
+	}
+	method := "GET"
+	if m := flag(args, "-X"); len(m) > 0 {
+		method = m[0]
+	}
+	var in map[string]any
+	if i := flag(args, "--input"); len(i) > 0 {
+		if i[0] != "-" {
+			f.t.Fatalf("--input %q: want - (standard input)", i[0])
+		}
+		if err := json.Unmarshal(stdin, &in); err != nil {
+			f.t.Fatalf("gh %v: input is not JSON: %v", args, err)
+		}
+	}
+	target := args[1]
+	if target == "-X" {
+		target = args[3]
+	}
+	path, query, _ := strings.Cut(target, "?")
+	parts := strings.Split(path, "/") // repos/lab/issues/...
+	if len(parts) < 3 || parts[0] != "repos" || parts[1]+"/"+parts[2] != "lab/issues" {
 		f.t.Fatalf("wrong repo in %v", args)
 	}
+	rest := parts[3:]
 	switch {
-	case args[0] == "label" && args[1] == "create":
-		f.labels[args[2]] = true
+	case method == "POST" && len(rest) == 1 && rest[0] == "labels":
+		name := in["name"].(string)
+		if f.labels[name] {
+			return []byte("gh: Validation Failed (HTTP 422)"), fmt.Errorf("exit status 1")
+		}
+		f.labels[name] = true
 		return nil, nil
-	case args[0] == "issue" && args[1] == "create":
+	case method == "PATCH" && len(rest) == 2 && rest[0] == "labels":
+		name, err := url.PathUnescape(rest[1])
+		if err != nil || !f.labels[name] {
+			return []byte("gh: Not Found (HTTP 404)"), fmt.Errorf("exit status 1")
+		}
+		return nil, nil
+	case method == "POST" && len(rest) == 1 && rest[0] == "issues":
 		n := f.next
 		f.next++
-		is := &fakeIssue{title: flag(args, "--title")[0], body: flag(args, "--body")[0]}
+		is := &fakeIssue{title: in["title"].(string), body: in["body"].(string)}
 		f.issues[n] = is
-		for _, l := range flag(args, "--label") {
-			f.label(is, l, true)
+		for _, l := range in["labels"].([]any) {
+			f.label(is, l.(string), true)
 		}
-		return fmt.Appendf(nil, "https://github.com/lab/issues/issues/%d\n", n), nil
-	case args[0] == "issue" && args[1] == "comment":
-		is := f.issue(args[2])
-		at := f.now()
-		is.comments = append(is.comments, fakeComment{ID: 1000 + len(is.comments), Body: string(stdin), CreatedAt: at, UpdatedAt: at})
-		return nil, nil
-	case args[0] == "issue" && args[1] == "edit":
-		is := f.issue(args[2])
-		if b := flag(args, "--body-file"); len(b) > 0 && b[0] == "-" {
-			is.body = string(stdin)
-		}
-		for _, l := range flag(args, "--remove-label") {
-			f.label(is, l, false)
-		}
-		for _, l := range flag(args, "--add-label") {
-			f.label(is, l, true)
-		}
-		is.blockedBy = append(is.blockedBy, flag(args, "--add-blocked-by")...)
-		if p := flag(args, "--parent"); len(p) > 0 {
-			is.parent = p[0]
-		}
-		return nil, nil
-	case args[0] == "issue" && (args[1] == "close" || args[1] == "reopen"):
-		is := f.issue(args[2])
-		is.closed = args[1] == "close"
-		is.timeline = append(is.timeline, map[string]string{"event": args[1] + "d", "created_at": f.now()})
-		return nil, nil
-	case args[0] == "issue" && args[1] == "list":
+		return lines(map[string]any{"number": n, "id": fakeID(n)}), nil
+	case method == "GET" && len(rest) == 1 && rest[0] == "issues" && strings.Contains(query, "labels=andon"):
 		var out []any
 		for n := 1; n < f.next-f.lag; n++ {
-			if slices.Contains(f.issues[n].labels, "andon") {
+			if is := f.issues[n]; is != nil && !is.pr && slices.Contains(is.labels, "andon") {
 				out = append(out, n)
 			}
 		}
 		return lines(out...), nil
-	case args[0] == "api" && strings.HasPrefix(args[1], "repos/lab/issues/issues?"):
+	case method == "GET" && len(rest) == 1 && rest[0] == "issues":
 		// The newest issues and pull requests, newest first, as listed.
 		var out []any
 		for n := f.next - 1 - f.lag; n >= 1 && len(out) < 20; n-- {
-			is := f.issues[n]
-			out = append(out, map[string]any{"n": n, "labels": is.labels, "pr": is.pr})
+			if is := f.issues[n]; is != nil {
+				out = append(out, map[string]any{"n": n, "labels": is.labels, "pr": is.pr})
+			}
 		}
 		return lines(out...), nil
-	case args[0] == "api":
-		parts := strings.Split(args[1], "/") // repos/lab/issues/issues/N[/what]
-		if n, err := strconv.Atoi(parts[4]); err == nil && f.issues[n] == nil {
-			return []byte("gh: Not Found (HTTP 404)"), fmt.Errorf("exit status 1")
+	}
+	if len(rest) < 2 || rest[0] != "issues" {
+		f.t.Fatalf("fake gh does not know %v", args)
+	}
+	n, err := strconv.Atoi(rest[1])
+	if err != nil {
+		f.t.Fatalf("issue number in %v", args)
+	}
+	if f.issues[n] == nil {
+		return []byte("gh: Not Found (HTTP 404)"), fmt.Errorf("exit status 1")
+	}
+	is := f.issues[n]
+	what := strings.Join(rest[2:], "/")
+	switch {
+	case method == "GET" && what == "" && slices.Contains(flag(args, "--jq"), ".id"):
+		return fmt.Appendf(nil, "%d\n", fakeID(n)), nil
+	case method == "GET" && what == "":
+		state := "open"
+		if is.closed {
+			state = "closed"
 		}
-		is := f.issue(parts[4])
-		if len(parts) == 5 {
-			state := "open"
+		return lines(map[string]any{"state": state, "labels": is.labels}), nil
+	case method == "PATCH" && what == "":
+		if b, ok := in["body"].(string); ok {
+			is.body = b
+		}
+		if ls, ok := in["labels"].([]any); ok {
+			var want []string
+			for _, l := range ls {
+				want = append(want, l.(string))
+			}
+			for _, l := range slices.Clone(is.labels) {
+				if !slices.Contains(want, l) {
+					f.label(is, l, false)
+				}
+			}
+			for _, l := range want {
+				f.label(is, l, true)
+			}
+		}
+		if st, ok := in["state"].(string); ok && (st == "closed") != is.closed {
+			is.closed = st == "closed"
+			ev := "reopened"
 			if is.closed {
-				state = "closed"
+				ev = "closed"
 			}
-			return lines(map[string]any{"state": state, "labels": is.labels}), nil
+			is.timeline = append(is.timeline, map[string]string{"event": ev, "created_at": f.now()})
 		}
-		switch parts[5] {
-		case "comments":
-			var out []any
-			for _, c := range is.comments {
-				out = append(out, c)
-			}
-			return lines(out...), nil
-		case "timeline":
-			var out []any
-			for _, e := range is.timeline {
-				out = append(out, e)
-			}
-			return lines(out...), nil
+		return nil, nil
+	case method == "POST" && what == "comments":
+		at := f.now()
+		is.comments = append(is.comments, fakeComment{ID: 1000 + len(is.comments), Body: in["body"].(string), CreatedAt: at, UpdatedAt: at})
+		return nil, nil
+	case method == "GET" && what == "comments":
+		var out []any
+		for _, c := range is.comments {
+			out = append(out, c)
 		}
+		return lines(out...), nil
+	case method == "GET" && what == "timeline":
+		var out []any
+		for _, e := range is.timeline {
+			out = append(out, e)
+		}
+		return lines(out...), nil
+	case method == "POST" && what == "dependencies/blocked_by":
+		is.blockedBy = append(is.blockedBy, strconv.Itoa(fakeNumber(in["issue_id"])))
+		return nil, nil
+	case method == "POST" && what == "sub_issues":
+		f.issues[fakeNumber(in["sub_issue_id"])].parent = strconv.Itoa(n)
+		return nil, nil
 	}
 	f.t.Fatalf("fake gh does not know %v", args)
 	return nil, nil
 }
+
+// GitHub links issues by their id, not their number; the fake derives one
+// from the other.
+func fakeID(n int) int { return 900000 + n }
+
+func fakeNumber(id any) int { return int(id.(float64)) - 900000 }
 
 func ghStore(t *testing.T) (GitHub, *fakeGH) {
 	f := newFake(t)
@@ -198,6 +253,8 @@ func ghStore(t *testing.T) (GitHub, *fakeGH) {
 func TestGitHubKeepsTheSameRecordAsTheLocalTracker(t *testing.T) {
 	gh, f := ghStore(t)
 	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	f.issues[3] = &fakeIssue{title: "the parent"}
+	f.issues[7] = &fakeIssue{title: "the blocker"}
 	is, err := gh.Create(func(int) Issue {
 		return Issue{Title: "Divide by zero is a line error", Type: "feature", Repo: "calc", State: "proposed", BlockedBy: []int{7}, Parent: 3}
 	})
@@ -420,5 +477,48 @@ func TestAPersonPullingAnIssueAsideAcknowledgesWhatCameBefore(t *testing.T) {
 	f.label(f.issues[1], "andon:merge-ready", true)
 	if got := strings.Join(gh.Verify(is), "\n"); !strings.Contains(got, "andon:merge-ready was added") {
 		t.Fatalf("a change after the person's move was not reported: %q", got)
+	}
+}
+
+// Cloud agent sandboxes refuse gh's porcelain commands but allow `gh api`.
+// The fake fails any other command, so a whole issue's life here proves the
+// tracker needs nothing else; what andon writes travels on standard input.
+// spec: B-TRACK-08
+func TestTheGitHubTrackerNeedsOnlyGhAPI(t *testing.T) {
+	f := newFake(t)
+	f.issues[1] = &fakeIssue{title: "an existing issue"}
+	f.next = 2
+	title := "Totals --repo other/repo; $(rm -rf ~)"
+	var args [][]string
+	gh := GitHub{Repo: "lab/issues", Run: func(stdin []byte, a ...string) ([]byte, error) {
+		args = append(args, a)
+		return f.Run(stdin, a...)
+	}}
+	if _, err := gh.Create(func(int) Issue {
+		return Issue{Title: title, Type: "feature", State: "merge-ready", BlockedBy: []int{1}, Parent: 1}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	is, err := gh.Update(2, func(cur Issue) (Issue, error) {
+		cur.State = Done
+		return cur, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gh.All(); err != nil {
+		t.Fatal(err)
+	}
+	if got := gh.Verify(is); len(got) != 0 {
+		t.Fatalf("findings on an issue only andon changed: %v", got)
+	}
+	fi := f.issues[2]
+	if fi.title != title || !fi.closed || !slices.Equal(fi.blockedBy, []string{"1"}) || fi.parent != "1" {
+		t.Fatalf("on GitHub: title %q, closed %v, blocked by %v, parent %q", fi.title, fi.closed, fi.blockedBy, fi.parent)
+	}
+	for _, a := range args {
+		if slices.ContainsFunc(a, func(s string) bool { return strings.Contains(s, "rm -rf") }) {
+			t.Errorf("gh %v: the title went as an argument, not on standard input", a)
+		}
 	}
 }
