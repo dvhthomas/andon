@@ -229,13 +229,11 @@ func (c Config) Validate() error {
 	if c.PersonGitHub != "" && !githubLogin.MatchString(c.PersonGitHub) {
 		return fmt.Errorf("%s: person_github %q is not a GitHub login: write it without @, e.g. person_github: octocat", FileName, c.PersonGitHub)
 	}
-	if c.PersonConfirm == "github" {
-		switch {
-		case c.PersonGitHub == "":
-			return fmt.Errorf("%s: person_confirm: github takes the person's comments on an issue, so person_github must name their GitHub login, e.g. person_github: octocat", FileName)
-		case !strings.HasPrefix(c.Tracker, "github:"):
-			return fmt.Errorf("%s: person_confirm: github reads the person's comments on GitHub issues, so it needs tracker: github:OWNER/REPO", FileName)
-		}
+	if c.PersonConfirm == "github" && c.PersonGitHub == "" {
+		return fmt.Errorf("%s: person_confirm: github takes the person's comments on an issue, so person_github must name their GitHub login, e.g. person_github: octocat", FileName)
+	}
+	if c.PersonGitHub != "" && !strings.HasPrefix(c.Tracker, "github:") {
+		return fmt.Errorf("%s: person_github lets the person approve with comments on GitHub issues, so it needs tracker: github:OWNER/REPO", FileName)
 	}
 	switch {
 	case c.Name == "":

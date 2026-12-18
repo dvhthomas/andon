@@ -115,10 +115,38 @@ func TestACommentConfirmsNothingUnlessTheRepoSaysSo(t *testing.T) {
 		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "spec-review"}
 	})
 	err := issueMove(s, []string{strconv.Itoa(is.ID), "approved", "--as", "person", "--comment", "11"})
-	if err == nil || !strings.Contains(err.Error(), "person_confirm: github") {
-		t.Fatalf("a comment confirmed a move in a repo without person_confirm: github: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "person_github") {
+		t.Fatalf("a comment confirmed a move in a repo that names no person_github: %v", err)
 	}
 	if len(s.asked) > 0 {
 		t.Fatal("andon read a comment it was never going to accept")
+	}
+}
+
+// spec: I-PERSON-03
+func TestARepoTakesChatWordsAndCommentsAlike(t *testing.T) {
+	labRepo(t)
+	personConfirm(t, "agent\nperson_github: dvhthomas\ntracker: \"github:lab/issues\"")
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_ACT_FOR_PERSON", "")
+	local, _ := store()
+	s := &approvingStore{Backend: local, comments: map[int64]tracker.Approval{11: {Login: "dvhthomas", Verb: "approve", URL: "https://github.com/lab/issues/issues/1#issuecomment-11"}}}
+	for range 2 {
+		if _, err := s.Create(func(int) tracker.Issue {
+			return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "spec-review"}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := issueMove(s, []string{"1", "approved", "--as", "person", "--comment", "11"}); err != nil {
+		t.Fatalf("the person's comment, in a repo that also takes chat words: %v", err)
+	}
+	if err := issueMove(s, []string{"2", "approved", "--as", "person", "--said", "yes, the plan is good, ship it"}); err != nil {
+		t.Fatalf("the person's chat words, in a repo that also takes comments: %v", err)
+	}
+	for _, id := range []int{1, 2} {
+		if is, _ := s.Get(id); is.State != "approved" {
+			t.Fatalf("#%d is %s", id, is.State)
+		}
 	}
 }
