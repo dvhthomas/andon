@@ -233,7 +233,7 @@ func (f *fakeGH) Run(stdin []byte, args ...string) ([]byte, error) {
 	case method == "GET" && what == "comments":
 		var out []any
 		for _, c := range is.comments {
-			out = append(out, c)
+			out = append(out, map[string]any{"id": c.ID, "body": c.Body, "created_at": c.CreatedAt, "updated_at": c.UpdatedAt, "login": c.Login})
 		}
 		return lines(out...), nil
 	case method == "GET" && what == "timeline":
@@ -609,4 +609,26 @@ func TestAPersonsCommentOnTheIssueCanApproveTheirMove(t *testing.T) {
 			t.Fatal("a missing comment was accepted")
 		}
 	})
+}
+
+// spec: I-PERSON-05
+func TestThePersonsNewestCommandIsFoundOnTheIssue(t *testing.T) {
+	gh, f := ghStore(t)
+	if _, err := gh.Create(func(int) Issue { return Issue{Title: "t", Type: "feature", State: "spec-review"} }); err != nil {
+		t.Fatal(err)
+	}
+	f.say(1, "dvhthomas", "", "/approve")
+	if _, err := gh.Update(1, func(cur Issue) (Issue, error) { cur.Title = "renamed"; return cur, nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.say(1, "mallory", "", "/approve")
+	f.say(1, "dvhthomas", "", "looks good, one question first")
+	if id, ok, err := gh.PersonComment(1, "dvhthomas"); err != nil || ok {
+		t.Fatalf("found %d (%v): an old command, someone else's, or plain talk counted", id, err)
+	}
+	f.say(1, "DVHThomas", "", "/revise the phone layout is missing")
+	want := f.say(1, "dvhthomas", "claude", "/approve")
+	if id, ok, err := gh.PersonComment(1, "dvhthomas"); err != nil || !ok || id != want {
+		t.Fatalf("want comment %d, got %d, %v, %v", want, id, ok, err)
+	}
 }
