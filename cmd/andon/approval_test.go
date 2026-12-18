@@ -150,3 +150,51 @@ func TestARepoTakesChatWordsAndCommentsAlike(t *testing.T) {
 		}
 	}
 }
+
+// newest gives the person's newest command comment on each issue.
+type findingStore struct {
+	*approvingStore
+	newest map[int]int64
+}
+
+func (f findingStore) PersonComment(issue int, person string) (int64, bool, error) {
+	id, ok := f.newest[issue]
+	return id, ok, nil
+}
+
+// spec: I-PERSON-05
+func TestTheBriefPicksUpThePersonsComment(t *testing.T) {
+	labRepo(t)
+	githubPerson(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_ACT_FOR_PERSON", "")
+	defer func(p string) { ttyPath = p }(ttyPath)
+	ttyPath = "/nonexistent/tty"
+	local, _ := store()
+	url := "https://github.com/lab/issues/issues/1#issuecomment-"
+	s := findingStore{
+		approvingStore: &approvingStore{Backend: local, comments: map[int64]tracker.Approval{
+			11: {URL: url + "11", Login: "dvhthomas", Verb: "approve"},
+			12: {URL: url + "12", Login: "dvhthomas", Verb: "revise", Reason: "the phone layout is missing"},
+		}},
+		newest: map[int]int64{1: 11, 2: 12},
+	}
+	for range 3 {
+		if _, err := s.Create(func(int) tracker.Issue {
+			return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "spec-review"}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := captureStdout(t, func() error { return issueBrief(s, []string{"1"}) })
+	if is, _ := s.Get(1); is.State != "approved" || !strings.Contains(out, "/approve by @dvhthomas") || !strings.Contains(out, "architect") {
+		t.Fatalf("the brief did not record the /approve and brief the architect: %s\n%s", is.State, out)
+	}
+	captureStdout(t, func() error { return issueBrief(s, []string{"2"}) })
+	if is, _ := s.Get(2); is.State != "specifying" || !strings.Contains(is.History[len(is.History)-1].Approved, "/revise") {
+		t.Fatalf("the /revise was not recorded: %s", is.State)
+	}
+	if err := issueBrief(s, []string{"3"}); err == nil || !strings.Contains(err.Error(), "person's") {
+		t.Fatalf("with no comment the brief should say it is the person's turn: %v", err)
+	}
+}

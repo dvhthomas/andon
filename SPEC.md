@@ -562,6 +562,18 @@ person_github must be a GitHub login, and needs a GitHub tracker;
 `person_confirm: github` (comments only, besides the dialog) without it is
 refused when andon.yaml is read.
 
+### I-PERSON-05 andon picks up the person's comment by itself
+When an issue waits on the person and andon.yaml names `person_github`,
+`andon issue brief N` looks on the GitHub issue for that login's newest
+comment since the issue's latest andon record whose first line starts
+`/approve` or `/revise`. If there is one, andon makes the move it asks for,
+with every check of `--comment` (I-PERSON-03), says so, and briefs the role
+whose turn it is next. `/approve` takes the state's one forward move and
+`/revise` its one move back; where a state has more than one, andon does
+not guess and says which move to make by hand. So the person can approve
+from anywhere and the next agent that runs andon carries on, with nothing
+else watching the issue.
+
 ### I-PERSON-04 The person can confirm a move in the harness's own prompt
 When `andon guard --json` reads a shell tool call that runs `andon issue
 move ... --as person`, and the harness's `permission_mode` is one that asks

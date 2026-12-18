@@ -3,7 +3,9 @@ package tracker
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -95,4 +97,45 @@ func checkApproval(c approvalComment, issue int, person, since string) (Approval
 		return Approval{}, fmt.Errorf("comment %s does not confirm a move: its first line starts with /approve or /revise and a reason", c.URL)
 	}
 	return a, nil
+}
+
+// PersonComment finds the person's newest comment on issue since its
+// latest andon record whose first line is a command, /approve or /revise:
+// the move the person asked for and nobody has made yet. ok is false when
+// there is none. Approval then checks it in full.
+func (g GitHub) PersonComment(issue int, person string) (id int64, ok bool, err error) {
+	out, err := g.gh(nil, "api", "-X", "GET", fmt.Sprintf("repos/%s/issues/%d/comments", g.Repo, issue), "--paginate",
+		"--jq", ".[] | {id, body, created_at, login: .user.login}")
+	if err != nil {
+		return 0, false, err
+	}
+	var since string
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var c struct {
+			ID        int64  `json:"id"`
+			Body      string `json:"body"`
+			CreatedAt string `json:"created_at"`
+			Login     string `json:"login"`
+		}
+		if err := dec.Decode(&c); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return 0, false, fmt.Errorf("issue #%d comments: %w", issue, err)
+		}
+		switch {
+		case strings.HasPrefix(c.Body, recordMarker):
+			since, id, ok = c.CreatedAt, 0, false // a newer record answers everything before it
+		case strings.EqualFold(c.Login, person) && isCommand(c.Body) && (since == "" || later(c.CreatedAt, since)):
+			id, ok = c.ID, true
+		}
+	}
+	return id, ok, nil
+}
+
+// isCommand: a comment whose first line starts /approve or /revise.
+func isCommand(body string) bool {
+	first, _, _ := strings.Cut(strings.TrimSpace(body), "\n")
+	verb, _, _ := strings.Cut(strings.TrimSpace(first), " ")
+	return verb == "/approve" || verb == "/revise"
 }

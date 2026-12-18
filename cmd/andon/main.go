@@ -1822,6 +1822,18 @@ func issueBrief(s tracker.Backend, args []string) error {
 		return err
 	}
 	role := w.Next(is.State)
+	if role == "person" {
+		moved, err := pickUpComment(s, is, w)
+		if err != nil {
+			return err
+		}
+		if moved {
+			if is, err = s.Get(id); err != nil {
+				return err
+			}
+			role = w.Next(is.State)
+		}
+	}
 	if role == "person" || is.State == tracker.Done {
 		return fmt.Errorf("#%d is %s; the next step is the person's, not an agent's: %s", id, is.State, personNext(is, w))
 	}
@@ -2339,6 +2351,55 @@ func versionString(version, commit string, info *debug.BuildInfo) string {
 // issue: the GitHub one.
 type commentApprover interface {
 	Approval(issue int, id int64, person string) (tracker.Approval, error)
+}
+
+// commentFinder is a tracker that can find the person's newest /approve or
+// /revise comment on an issue: the GitHub one.
+type commentFinder interface {
+	commentApprover
+	PersonComment(issue int, person string) (int64, bool, error)
+}
+
+// pickUpComment makes the move the person asked for in a comment on the
+// issue, when there is one andon has not recorded yet, and says whether it
+// moved the issue.
+func pickUpComment(s tracker.Backend, is tracker.Issue, w tracker.Workflow) (bool, error) {
+	cfg, err := load()
+	if err != nil {
+		return false, err
+	}
+	if cfg.PersonGitHub == "" {
+		return false, nil
+	}
+	f, ok := s.(commentFinder)
+	if !ok {
+		return false, nil
+	}
+	cid, found, err := f.PersonComment(is.ID, cfg.PersonGitHub)
+	if err != nil || !found {
+		return false, err
+	}
+	a, err := f.Approval(is.ID, cid, cfg.PersonGitHub)
+	if err != nil {
+		return false, err
+	}
+	var targets []string
+	for _, e := range w.Moves {
+		if e.From == is.State && e.To != tracker.NeedsPerson && e.Rework == (a.Verb == "revise") {
+			targets = append(targets, e.To)
+		}
+	}
+	if len(targets) == 0 {
+		return false, fmt.Errorf("@%s commented /%s on #%d (%s), and no such move leaves %s; the person says what they want instead", a.Login, a.Verb, is.ID, a.URL, is.State)
+	}
+	if len(targets) > 1 {
+		return false, fmt.Errorf("@%s commented /%s on #%d (%s), and from %s that could mean %s; make the move by hand with `andon issue move %d STATE --as person --comment %d`", a.Login, a.Verb, is.ID, a.URL, is.State, strings.Join(targets, " or "), is.ID, cid)
+	}
+	if err := issueMove(s, []string{strconv.Itoa(is.ID), targets[0], "--as", "person", "--comment", strconv.FormatInt(cid, 10)}); err != nil {
+		return false, err
+	}
+	fmt.Printf("picked up %s: moved #%d to %s\n\n", a.Record(), is.ID, targets[0])
+	return true, nil
 }
 
 // commentConfirms checks that the comment ref confirms the person's move of
