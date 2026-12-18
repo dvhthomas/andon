@@ -13,7 +13,11 @@ const statusMarker = "<!-- andon-status -->"
 // Status is an issue's state in plain words, for a person reading the issue
 // rather than its record: who it waits on, what the state means, the last
 // move and, when it waits on the person, the command for each choice.
-func Status(is Issue, w Workflow) string {
+func Status(is Issue, w Workflow) string { return StatusFor(is, w, "") }
+
+// StatusFor is Status for a repo whose person confirms moves with a
+// comment on the issue (person_confirm: github); approver is their login.
+func StatusFor(is Issue, w Workflow, approver string) string {
 	var b strings.Builder
 	b.WriteString(statusMarker + "\n")
 	who := w.Next(is.State)
@@ -24,6 +28,7 @@ func Status(is Issue, w Workflow) string {
 		b.WriteString("**Waiting on you.**")
 		writeMeaning(&b, is, w)
 		writePersonChoices(&b, is, w)
+		writeCommentChoices(&b, is, w, approver)
 	default:
 		fmt.Fprintf(&b, "**Waiting on the %s agent.** Nothing is needed from you.", who)
 		writeMeaning(&b, is, w)
@@ -33,6 +38,9 @@ func Status(is Issue, w Workflow) string {
 		fmt.Fprintf(&b, "\nLast move: %s → %s by %s, %s.\n", e.From, e.To, e.Actor, e.At.UTC().Format("2006-01-02 15:04 UTC"))
 		if e.Said != "" {
 			fmt.Fprintf(&b, "\nRelayed by an agent, as the person's words:\n\n%s\n", text.Fence(e.Said))
+		}
+		if e.Approved != "" {
+			fmt.Fprintf(&b, "\nConfirmed on GitHub: %s\n", e.Approved)
 		}
 	}
 	b.WriteString("\n_andon rewrites this description on every change. The issue's record is the andon comments below; change it only with `andon issue move`._\n")
@@ -71,5 +79,26 @@ func writePersonChoices(b *strings.Builder, is Issue, w Workflow) {
 			cmd += " --evidence FILE"
 		}
 		fmt.Fprintf(b, "- `%s`\n", cmd)
+	}
+}
+
+// writeCommentChoices tells the person they can answer with a comment, when
+// the repo takes one (person_confirm: github).
+func writeCommentChoices(b *strings.Builder, is Issue, w Workflow, approver string) {
+	if approver == "" || is.State == NeedsPerson {
+		return
+	}
+	var forward, back bool
+	for _, e := range w.Moves {
+		if e.From == is.State {
+			forward = forward || !e.Rework
+			back = back || e.Rework
+		}
+	}
+	switch {
+	case forward && back:
+		fmt.Fprintf(b, "\nOr, as @%s, comment `/approve` on this issue to move it on, or `/revise <reason>` to send it back.\n", approver)
+	case forward:
+		fmt.Fprintf(b, "\nOr, as @%s, comment `/approve` on this issue to move it on.\n", approver)
 	}
 }

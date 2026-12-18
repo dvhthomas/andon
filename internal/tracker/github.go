@@ -34,6 +34,9 @@ type GitHub struct {
 	// Flow is the workflow an issue follows, for the plain-language status
 	// in its description. Nil: the built-in workflow.
 	Flow func(Issue) (Workflow, error)
+	// Approver is the person's GitHub login when they confirm moves with a
+	// comment (person_confirm: github); the description then says so.
+	Approver string
 }
 
 // Backend is what andon needs from a tracker. Local and GitHub are the
@@ -420,7 +423,7 @@ func (g GitHub) sync(is Issue) error {
 		state = "closed"
 	}
 	_, err = g.api("PATCH", fmt.Sprintf("repos/%s/issues/%d", g.Repo, is.ID),
-		map[string]any{"body": Status(is, w), "labels": labels, "state": state}, "")
+		map[string]any{"body": StatusFor(is, w, g.Approver), "labels": labels, "state": state}, "")
 	return err
 }
 

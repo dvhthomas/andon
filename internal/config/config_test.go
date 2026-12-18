@@ -140,6 +140,19 @@ func TestEachMissingSettingIsNamedSoThePersonCanFixIt(t *testing.T) {
 		{"several bad roles", func(c *Config) {
 			c.Roles = map[string]Role{"zeta": role(""), "alpha": role(""), "mid": role("")}
 		}, "roles: alpha needs"},
+		// spec: I-PERSON-03
+		{"github confirmation", func(c *Config) {
+			c.PersonConfirm, c.PersonGitHub, c.Tracker = "github", "dvhthomas", "github:CalcMark/cmw"
+		}, ""},
+		{"github confirmation names no person", func(c *Config) {
+			c.PersonConfirm, c.Tracker = "github", "github:CalcMark/cmw"
+		}, "person_github"},
+		{"github confirmation without GitHub issues", func(c *Config) {
+			c.PersonConfirm, c.PersonGitHub = "github", "dvhthomas"
+		}, "tracker: github:OWNER/REPO"},
+		{"a person login that is not a GitHub login", func(c *Config) {
+			c.PersonConfirm, c.PersonGitHub, c.Tracker = "github", "@dvh thomas", "github:CalcMark/cmw"
+		}, "is not a GitHub login"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for range 20 { // map order differs between runs; the answer must not

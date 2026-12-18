@@ -73,6 +73,11 @@ is the person's, it asks; in a repo with `person_confirm: agent` it relays
 their answer with `--said`, and the move records their words and shows it
 was relayed. That is a record, not a proof:
 an agent that lied could forge it, and the record would show it did.
+In a repo with `person_confirm: github`, the person can also answer on the
+issue itself: a comment by their GitHub login (`person_github`) starting
+`/approve`, or `/revise` and a reason, makes the move when an agent or a
+workflow runs it with `--comment`. GitHub vouches for who wrote it, and
+marks a comment an app posted for them, so a relayed approval shows as one.
 
 **Agent.** An AI coding tool working in a repo. Andon works the same
 with any of them.

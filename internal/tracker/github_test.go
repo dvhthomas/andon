@@ -44,6 +44,8 @@ type fakeComment struct {
 	Body      string `json:"body"`
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
+	Login     string `json:"-"` // who wrote it; andon's own records are by its user
+	App       string `json:"-"` // the app it was posted through, if any
 }
 
 func newFake(t *testing.T) *fakeGH {
@@ -163,6 +165,19 @@ func (f *fakeGH) Run(stdin []byte, args ...string) ([]byte, error) {
 		}
 		return lines(out...), nil
 	}
+	if method == "GET" && len(rest) == 3 && rest[0] == "issues" && rest[1] == "comments" {
+		for n, is := range f.issues {
+			for _, c := range is.comments {
+				if strconv.Itoa(c.ID) == rest[2] {
+					return lines(map[string]any{
+						"url": fmt.Sprintf("https://github.com/lab/issues/issues/%d#issuecomment-%d", n, c.ID), "login": c.Login, "app": c.App,
+						"body": c.Body, "created_at": c.CreatedAt, "issue_url": fmt.Sprintf("https://api.github.com/repos/lab/issues/issues/%d", n),
+					}), nil
+				}
+			}
+		}
+		return []byte("gh: Not Found (HTTP 404)"), fmt.Errorf("exit status 1")
+	}
 	if len(rest) < 2 || rest[0] != "issues" {
 		f.t.Fatalf("fake gh does not know %v", args)
 	}
@@ -213,7 +228,7 @@ func (f *fakeGH) Run(stdin []byte, args ...string) ([]byte, error) {
 		return nil, nil
 	case method == "POST" && what == "comments":
 		at := f.now()
-		is.comments = append(is.comments, fakeComment{ID: 1000 + len(is.comments), Body: in["body"].(string), CreatedAt: at, UpdatedAt: at})
+		is.comments = append(is.comments, fakeComment{ID: f.commentID(), Body: in["body"].(string), CreatedAt: at, UpdatedAt: at, Login: "andon-user"})
 		return nil, nil
 	case method == "GET" && what == "comments":
 		var out []any
@@ -236,6 +251,23 @@ func (f *fakeGH) Run(stdin []byte, args ...string) ([]byte, error) {
 	}
 	f.t.Fatalf("fake gh does not know %v", args)
 	return nil, nil
+}
+
+// commentID numbers comments across the whole repo, as GitHub does.
+func (f *fakeGH) commentID() int {
+	n := 1000
+	for _, is := range f.issues {
+		n += len(is.comments)
+	}
+	return n
+}
+
+// say posts a comment on issue n as someone other than andon.
+func (f *fakeGH) say(n int, login, app, body string) int64 {
+	at := f.now()
+	c := fakeComment{ID: f.commentID(), Body: body, CreatedAt: at, UpdatedAt: at, Login: login, App: app}
+	f.issues[n].comments = append(f.issues[n].comments, c)
+	return int64(c.ID)
 }
 
 // GitHub links issues by their id, not their number; the fake derives one
@@ -521,4 +553,60 @@ func TestTheGitHubTrackerNeedsOnlyGhAPI(t *testing.T) {
 			t.Errorf("gh %v: the title went as an argument, not on standard input", a)
 		}
 	}
+}
+
+// spec: I-PERSON-03
+func TestAPersonsCommentOnTheIssueCanApproveTheirMove(t *testing.T) {
+	gh, f := ghStore(t)
+	for range 2 {
+		if _, err := gh.Create(func(int) Issue { return Issue{Title: "t", Type: "feature", State: "spec-review"} }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	early := f.say(1, "dvhthomas", "", "/approve")
+	if _, err := gh.Update(1, func(cur Issue) (Issue, error) { cur.Title = "renamed"; return cur, nil }); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name               string
+		issue              int
+		login, app, body   string
+		verb, reason, want string // want: "" accepts, else the refusal
+	}{
+		{"typed by the person", 1, "dvhthomas", "", "/approve", "approve", "", ""},
+		{"login in another case", 1, "DVHThomas", "", "/approve\n\nlooks right", "approve", "", ""},
+		{"relayed through an app", 1, "dvhthomas", "claude", "/approve", "approve", "", ""},
+		{"sent back with a reason", 1, "dvhthomas", "", "/revise the phone layout is missing", "revise", "the phone layout is missing", ""},
+		{"sent back without a reason", 1, "dvhthomas", "", "/revise", "", "", "needs a reason"},
+		{"by someone else", 1, "mallory", "", "/approve", "", "", "only @dvhthomas"},
+		{"not a command", 1, "dvhthomas", "", "LGTM /approve", "", "", "starts with /approve or /revise"},
+		{"on another issue", 2, "dvhthomas", "", "/approve", "", "", "is on #2, not #1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := f.say(tc.issue, tc.login, tc.app, tc.body)
+			got, err := gh.Approval(1, id, "dvhthomas")
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("want a refusal containing %q, got %+v, %v", tc.want, got, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Verb != tc.verb || got.Reason != tc.reason || got.App != tc.app || !strings.HasSuffix(got.URL, fmt.Sprintf("#issuecomment-%d", id)) {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+	t.Run("posted before the issue reached its state", func(t *testing.T) {
+		if _, err := gh.Approval(1, early, "dvhthomas"); err == nil || !strings.Contains(err.Error(), "before #1 reached") {
+			t.Fatalf("an approval from before the last move was accepted: %v", err)
+		}
+	})
+	t.Run("no such comment", func(t *testing.T) {
+		if _, err := gh.Approval(1, 99999, "dvhthomas"); err == nil {
+			t.Fatal("a missing comment was accepted")
+		}
+	})
 }

@@ -105,3 +105,22 @@ func TestHostileWordsStayInertOnGitHub(t *testing.T) {
 		t.Fatalf("the words are not fenced off in the status:\n%s", body)
 	}
 }
+
+// spec: I-PERSON-03
+func TestTheStatusOffersACommentToTheGitHubPerson(t *testing.T) {
+	is := Issue{ID: 9, State: "spec-review"}
+	got := StatusFor(is, Default(), "dvhthomas")
+	for _, want := range []string{"comment `/approve` on this issue", "`/revise <reason>`", "@dvhthomas"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("want %q in:\n%s", want, got)
+		}
+	}
+	if got := Status(is, Default()); strings.Contains(got, "/approve") {
+		t.Errorf("a repo without person_confirm: github is offered a comment:\n%s", got)
+	}
+	approved := Issue{ID: 9, State: "approved", History: []Event{{From: "spec-review", To: "approved", Actor: "person",
+		Approved: "/approve by @dvhthomas: https://github.com/o/r/issues/9#issuecomment-5", At: time.Now()}}}
+	if got := StatusFor(approved, Default(), "dvhthomas"); !strings.Contains(got, "Confirmed on GitHub: /approve by @dvhthomas") {
+		t.Errorf("the approving comment is not shown:\n%s", got)
+	}
+}

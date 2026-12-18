@@ -1140,7 +1140,11 @@ func store() (tracker.Backend, error) {
 	if owner, name, ok := strings.Cut(repo, "/"); !ok || owner == "" || name == "" || strings.Contains(name, "/") {
 		return nil, usageErr("for example github:my-org/my-app; for a folder instead, give its path", "the tracker %s (from %s) names no GitHub repository: after github: it needs OWNER/REPO", where, from)
 	}
-	return tracker.GitHub{Repo: repo, Run: tracker.GHCLI, Flow: workflowOf}, nil
+	gh := tracker.GitHub{Repo: repo, Run: tracker.GHCLI, Flow: workflowOf}
+	if cfg, err := config.Load("."); err == nil && cfg.Confirm() == "github" {
+		gh.Approver = cfg.PersonGitHub
+	}
+	return gh, nil
 }
 
 // evStore is where evidence files go: ANDON_EVIDENCE, else beside a tracker
@@ -1413,6 +1417,12 @@ func issueMove(s tracker.Backend, args []string) error {
 	if len(o.then) > 0 && o.as != "person" {
 		return callErr("issue move", "--then chains the person's own moves under one confirmation, so it goes only with --as person; an agent makes one move at a time")
 	}
+	if o.comment != "" && o.as != "person" {
+		return callErr("issue move", "--comment is the person's own comment confirming their move, so it goes only with --as person; a role's move needs none")
+	}
+	if o.comment != "" && o.said != "" {
+		return callErr("issue move", "give one of --said and --comment: each confirms the person's move on its own")
+	}
 	if o.said == "-" && o.reason == "-" {
 		return callErr("issue move", "only one of --said and --reason can read standard input; give the other as text")
 	}
@@ -1437,11 +1447,20 @@ func issueMove(s tracker.Backend, args []string) error {
 			return fmt.Errorf("audit: #%d's record does not hold up, so no agent may move it:\n  %s\na person pulls it with `issue move %d needs-person --as person --reason ...`", id, strings.Join(f, "\n  "), id)
 		}
 	}
-	p, err := proof(current, *evFile, *reason, *spec)
+	w, err := workflowOf(current)
 	if err != nil {
 		return err
 	}
-	w, err := workflowOf(current)
+	var approval tracker.Approval
+	if o.comment != "" {
+		if approval, err = commentConfirms(s, current, w, to, o.comment); err != nil {
+			return err
+		}
+		if approval.Verb == "revise" && *reason == "" {
+			*reason = approval.Reason
+		}
+	}
+	p, err := proof(current, *evFile, *reason, *spec)
 	if err != nil {
 		return err
 	}
@@ -1458,6 +1477,8 @@ func issueMove(s tracker.Backend, args []string) error {
 		return fmt.Errorf("this repo's andon.yaml has person_confirm: %s, so relayed words (--said) cannot make the person's move: that needs person_confirm: agent, which only the person sets. Ask the person to confirm the move themselves", mode)
 	case o.said != "":
 		p.Said = o.said
+	case o.comment != "":
+		p.Approved = approval.Record()
 	case *as == "person":
 		if p.ActedFor, err = confirmPerson(moveQuestion(current, targets), mode); err != nil {
 			return err
@@ -1966,6 +1987,9 @@ func printIssue(is tracker.Issue, full bool) {
 		if e.Said != "" {
 			line += fmt.Sprintf("  [relayed by an agent: %q]", e.Said)
 		}
+		if e.Approved != "" {
+			line += "  [confirmed on GitHub: " + text.OneLine(e.Approved) + "]"
+		}
 		fmt.Println(line)
 	}
 	for k, v := range is.Returns {
@@ -2300,4 +2324,59 @@ func versionString(version, commit string, info *debug.BuildInfo) string {
 		out += ", modified"
 	}
 	return out + ")"
+}
+
+// commentApprover is a tracker that can read the person's comment on an
+// issue: the GitHub one.
+type commentApprover interface {
+	Approval(issue int, id int64, person string) (tracker.Approval, error)
+}
+
+// commentConfirms checks that the comment ref confirms the person's move of
+// is to state to: the repo takes comments (person_confirm: github), the
+// tracker can read them, and the comment is the person's /approve for a
+// move on, or /revise for a move back.
+func commentConfirms(s tracker.Backend, is tracker.Issue, w tracker.Workflow, to, ref string) (tracker.Approval, error) {
+	cfg, err := load()
+	if err != nil {
+		return tracker.Approval{}, err
+	}
+	if cfg.Confirm() != "github" {
+		return tracker.Approval{}, fmt.Errorf("this repo's andon.yaml has person_confirm: %s, so a comment (--comment) cannot make the person's move: that needs person_confirm: github, which only the person sets", cfg.Confirm())
+	}
+	id, err := commentID(ref)
+	if err != nil {
+		return tracker.Approval{}, err
+	}
+	gh, ok := s.(commentApprover)
+	if !ok {
+		return tracker.Approval{}, fmt.Errorf("--comment reads the person's comment on a GitHub issue, and this tracker is not GitHub Issues; set ANDON_TRACKER or tracker to github:OWNER/REPO")
+	}
+	back := to == tracker.NeedsPerson
+	if e, err := w.Edge(is.State, to); err == nil {
+		back = back || e.Rework
+	}
+	a, err := gh.Approval(is.ID, id, cfg.PersonGitHub)
+	if err != nil {
+		return tracker.Approval{}, err
+	}
+	switch {
+	case back && a.Verb != "revise":
+		return tracker.Approval{}, fmt.Errorf("comment %s says /%s, but #%d → %s sends the work back: that takes a /revise comment with a reason", a.URL, a.Verb, is.ID, to)
+	case !back && a.Verb != "approve":
+		return tracker.Approval{}, fmt.Errorf("comment %s says /%s, but #%d → %s moves the work on: that takes an /approve comment", a.URL, a.Verb, is.ID, to)
+	}
+	return a, nil
+}
+
+// commentID reads a comment's ID, given bare or as its URL.
+func commentID(ref string) (int64, error) {
+	if _, after, ok := strings.Cut(ref, "#issuecomment-"); ok {
+		ref = after
+	}
+	id, err := strconv.ParseInt(ref, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, callErr("issue move", "--comment %q: give the comment ID or its URL, e.g. https://github.com/OWNER/REPO/issues/9#issuecomment-2468013579", ref)
+	}
+	return id, nil
 }

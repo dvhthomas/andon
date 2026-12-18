@@ -1,0 +1,124 @@
+package main
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/dvhthomas/andon/internal/tracker"
+)
+
+// approvingStore is a tracker whose GitHub comments are given: the comment
+// checks themselves are the tracker's, tested beside it.
+type approvingStore struct {
+	tracker.Backend
+	comments map[int64]tracker.Approval
+	asked    []int64
+}
+
+func (a *approvingStore) Approval(issue int, id int64, person string) (tracker.Approval, error) {
+	a.asked = append(a.asked, id)
+	c, ok := a.comments[id]
+	if !ok || !strings.EqualFold(c.Login, person) {
+		return tracker.Approval{}, errors.New("not the person's comment")
+	}
+	return c, nil
+}
+
+func githubPerson(t *testing.T) {
+	t.Helper()
+	personConfirm(t, "github\nperson_github: dvhthomas\ntracker: \"github:lab/issues\"")
+}
+
+// spec: I-PERSON-03
+func TestThePersonsCommentOnTheIssueMakesTheirMove(t *testing.T) {
+	labRepo(t)
+	githubPerson(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	t.Setenv("ANDON_ACT_FOR_PERSON", "")
+	defer func(p string) { ttyPath = p }(ttyPath)
+	ttyPath = "/nonexistent/tty"
+	local, _ := store()
+	url := "https://github.com/lab/issues/issues/1#issuecomment-"
+	s := &approvingStore{Backend: local, comments: map[int64]tracker.Approval{
+		11: {URL: url + "11", Login: "dvhthomas", Verb: "approve"},
+		12: {URL: url + "12", Login: "dvhthomas", Verb: "revise", Reason: "the phone layout is missing"},
+		13: {URL: url + "13", Login: "dvhthomas", App: "claude", Verb: "approve"},
+	}}
+	newIssue := func() string {
+		is, _ := s.Create(func(int) tracker.Issue {
+			return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "spec-review"}
+		})
+		return strconv.Itoa(is.ID)
+	}
+
+	n := newIssue()
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{n, "approved", "--as", "pm", "--comment", "11"}, "--comment"},
+		{[]string{n, "approved", "--as", "person", "--comment", "eleven"}, "comment ID or its URL"},
+		{[]string{n, "approved", "--as", "person", "--comment", "99"}, "not the person's comment"},
+		{[]string{n, "approved", "--as", "person", "--comment", "12"}, "/approve"},
+		{[]string{n, "specifying", "--as", "person", "--comment", "11"}, "/revise"},
+		{[]string{n, "approved", "--as", "person", "--comment", "11", "--said", "yes"}, "one of --said and --comment"},
+	} {
+		if err := issueMove(s, c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("issue move %v: want a refusal containing %q, got %v", c.args, c.want, err)
+		}
+	}
+	if got, _ := s.Get(1); got.State != "spec-review" {
+		t.Fatalf("a refused move changed the issue: %s", got.State)
+	}
+
+	if err := issueMove(s, []string{n, "approved", "--as", "person", "--comment", url + "11"}); err != nil {
+		t.Fatalf("the person's /approve comment did not make the move: %v", err)
+	}
+	got, _ := s.Get(1)
+	if e := got.History[len(got.History)-1]; got.State != "approved" || e.Approved != "/approve by @dvhthomas: "+url+"11" {
+		t.Fatalf("state %s, event %+v", got.State, e)
+	}
+	out := captureStdout(t, func() error { return run([]string{"issue", "show", n}) })
+	if !strings.Contains(out, "confirmed on GitHub: /approve by @dvhthomas") {
+		t.Fatalf("issue show hides how the move was confirmed:\n%s", out)
+	}
+
+	n = newIssue()
+	if err := issueMove(s, []string{n, "specifying", "--as", "person", "--comment", "12"}); err != nil {
+		t.Fatalf("the person's /revise comment did not send the spec back: %v", err)
+	}
+	got, _ = s.Get(2)
+	if e := got.History[len(got.History)-1]; got.State != "specifying" || e.Evidence != "the phone layout is missing" {
+		t.Fatalf("a /revise did not record its reason: state %s, event %+v", got.State, e)
+	}
+
+	n = newIssue()
+	if err := issueMove(s, []string{n, "approved", "--as", "person", "--comment", "13"}); err != nil {
+		t.Fatalf("an approval relayed through an app was refused: %v", err)
+	}
+	got, _ = s.Get(3)
+	if e := got.History[len(got.History)-1]; !strings.Contains(e.Approved, "through the claude app") {
+		t.Fatalf("a relayed approval is not marked as relayed: %+v", e)
+	}
+}
+
+// spec: I-PERSON-03
+func TestACommentConfirmsNothingUnlessTheRepoSaysSo(t *testing.T) {
+	labRepo(t)
+	personConfirm(t, "agent")
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	local, _ := store()
+	s := &approvingStore{Backend: local, comments: map[int64]tracker.Approval{11: {Login: "dvhthomas", Verb: "approve"}}}
+	is, _ := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "spec-review"}
+	})
+	err := issueMove(s, []string{strconv.Itoa(is.ID), "approved", "--as", "person", "--comment", "11"})
+	if err == nil || !strings.Contains(err.Error(), "person_confirm: github") {
+		t.Fatalf("a comment confirmed a move in a repo without person_confirm: github: %v", err)
+	}
+	if len(s.asked) > 0 {
+		t.Fatal("andon read a comment it was never going to accept")
+	}
+}
