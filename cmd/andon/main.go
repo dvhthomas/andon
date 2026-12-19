@@ -1992,6 +1992,10 @@ func instructions(dir, role string) (common, own []byte, err error) {
 // issue's repo (agents usually work in worktrees, and the main checkout is
 // shared), else the repo's main checkout.
 func worktreeFor(is tracker.Issue) string {
+	if is.Dir == "" {
+		// A GitHub record keeps no path: the repo is the one andon runs in.
+		is.Dir = repoDir()
+	}
 	fallback := is.Dir
 	if here, err := gitOut(".", "rev-parse", "--show-toplevel"); err == nil && sameRepo(here, is.Dir) {
 		fallback = here
