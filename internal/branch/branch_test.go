@@ -180,15 +180,31 @@ func TestDocsOnlyBranchNeedsNoSpecOrCompound(t *testing.T) {
 // spec: I-SPEC-01
 func TestAProofMayNotBeLostAndANewItemNeedsATest(t *testing.T) {
 	c := cfg()
-	if got := SpecRatchet(c, []string{"B-OLD-01"}, []string{"B-OLD-01"}); len(got) != 0 {
+	code := []Commit{commit("a", "developer", nil, "SPEC.md", "main.go")}
+	base := SpecAtHead{IDs: []string{"B-OLD-01", "B-WAS-01"}, Uncited: []string{"B-OLD-01"}}
+	if got := SpecRatchet(c, code, base, SpecAtHead{Uncited: []string{"B-OLD-01"}}); len(got) != 0 {
 		t.Fatalf("an item unproven since adoption failed: %v", got)
 	}
-	got := SpecRatchet(c, []string{"B-OLD-01"}, []string{"B-OLD-01", "B-NEW-01", "B-WAS-01"})
+	got := SpecRatchet(c, code, base, SpecAtHead{Uncited: []string{"B-OLD-01", "B-NEW-01", "B-WAS-01"}})
 	if len(got) != 2 {
 		t.Fatalf("want the new item and the lost proof reported, got %v", got)
 	}
-	if got := SpecRatchet(c, []string{"B-OLD-01"}, nil); len(got) != 0 {
+	if got := SpecRatchet(c, code, base, SpecAtHead{}); len(got) != 0 {
 		t.Fatalf("proving an old item failed: %v", got)
+	}
+}
+
+// spec: I-SPEC-01
+func TestASpecOnlyBranchMayAddItemsBeforeTheirTests(t *testing.T) {
+	c := cfg()
+	plan := []Commit{commit("a", "pm", nil, "SPEC.md", "specs/233-x/spec.md")}
+	base := SpecAtHead{IDs: []string{"B-WAS-01"}}
+	if got := SpecRatchet(c, plan, base, SpecAtHead{Uncited: []string{"B-NEW-01"}}); len(got) != 0 {
+		t.Fatalf("a spec-only branch was refused for an item whose test comes with the build: %v", got)
+	}
+	// A proof is still never lost, spec-only or not.
+	if got := SpecRatchet(c, plan, base, SpecAtHead{Uncited: []string{"B-WAS-01"}}); len(got) != 1 {
+		t.Fatalf("want the lost proof reported, got %v", got)
 	}
 }
 

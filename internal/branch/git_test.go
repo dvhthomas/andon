@@ -53,7 +53,7 @@ func TestTheRatchetComparesTheBranchWithItsBase(t *testing.T) {
 		"main_test.go": "// spec: B-A-01\n",
 	})
 	gitRun(t, dir, "checkout", "-q", "-b", "feat")
-	commitAll(t, dir, map[string]string{"SPEC.md": "### B-A-01 a\n### B-OLD-01 old\n### B-NEW-01 new\n"})
+	commitAll(t, dir, map[string]string{"SPEC.md": "### B-A-01 a\n### B-OLD-01 old\n### B-NEW-01 new\n", "main.go": "package main\n"})
 
 	base, err := Base(dir, "", "main", "")
 	if err != nil || base == "" {
@@ -61,7 +61,11 @@ func TestTheRatchetComparesTheBranchWithItsBase(t *testing.T) {
 	}
 	baseFS, _ := OpenRev(dir, base)
 	headFS, _ := OpenRev(dir, "HEAD")
-	got := SpecRatchet(cfg(), check.Uncited(baseFS, cfg()), check.Uncited(headFS, cfg()))
+	commits, err := Read(dir, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := SpecRatchet(cfg(), commits, specAt(t, baseFS), specAt(t, headFS))
 	if len(got) != 1 || got[0].Msg[:8] != "B-NEW-01" {
 		t.Fatalf("got %v", got)
 	}
@@ -177,4 +181,12 @@ func TestABranchThatAdoptedAndonIsMeasuredFromTheAdoption(t *testing.T) {
 	if base, _ := Base(dir, "", "main", adopted); base != main {
 		t.Fatalf("base = %q, want main %q", base, main)
 	}
+}
+
+// specAt is the spec's items at a revision and the ones no test cites.
+func specAt(t *testing.T, rev *Rev) SpecAtHead {
+	t.Helper()
+	files, _ := rev.Files()
+	tr, _ := check.TraceSpec(rev, cfg(), files)
+	return SpecAtHead{IDs: tr.IDs, Uncited: tr.Uncited}
 }

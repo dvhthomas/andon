@@ -622,15 +622,17 @@ func readBranch(baseFlag string) (branchState, []check.Problem, error) {
 	headUncited := headTrace.Uncited
 	problems := branch.Check(cfg, commits, head, branch.SpecAtHead{IDs: headTrace.IDs, Uncited: headUncited})
 
-	var baseUncited []string
+	var baseSpec branch.SpecAtHead
 	if base != "" {
 		baseFS, err := branch.OpenRev(".", base)
 		if err != nil {
 			return branchState{}, nil, err
 		}
-		baseUncited = check.Uncited(baseFS, cfg)
+		baseFiles, _ := baseFS.Files()
+		baseTrace, _ := check.TraceSpec(baseFS, cfg, baseFiles)
+		baseSpec = branch.SpecAtHead{IDs: baseTrace.IDs, Uncited: baseTrace.Uncited}
 	}
-	problems = append(problems, branch.SpecRatchet(cfg, baseUncited, headUncited)...)
+	problems = append(problems, branch.SpecRatchet(cfg, commits, baseSpec, branch.SpecAtHead{IDs: headTrace.IDs, Uncited: headUncited})...)
 	problems = append(problems, specCollisions(cfg)...)
 
 	changed := map[string]bool{}
