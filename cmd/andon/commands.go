@@ -270,6 +270,13 @@ func commands() []command {
 			Run:      cmdHook,
 		},
 		{
+			Name: "hook red-commit", Group: groupChecks,
+			Summary:  "say whether a pre-commit hook may let this commit's tests fail",
+			About:    "Exits 0 when the staged change would be the branch's red commit: on a branch other than main, the first commit since it left main that changes code. The red check takes that commit as the failing tests on their own, so a pre-commit hook that runs the tests can skip them for it, and only it: `andon hook red-commit || <your test command>`. The red check proves later that those tests fail without the code, and every later commit runs them. Exits 1, saying why, for any other commit.",
+			Examples: []example{{"andon hook red-commit || task test", "in a pre-commit hook or the task it runs"}},
+			Run:      cmdRedCommit,
+		},
+		{
 			Name: "guard", Group: groupChecks,
 			Synopsis: "[--as ROLE] [--json] [PATH...]",
 			Summary:  "check an agent's edit before it happens, for a harness hook",

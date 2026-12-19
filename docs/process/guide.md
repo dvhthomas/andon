@@ -172,6 +172,9 @@ now, on the code as it was at the branch's starting point, and runs the `red`
 commands (the gate, unless `andon.yaml` names others). They must exit with a
 failure there: a test that passes without the change proves nothing about it.
 Any language's test runner works, because only the exit status counts.
+If your pre-commit hook runs the tests, it would refuse that first commit;
+have it run `andon hook red-commit || <your test command>`, which skips the
+tests for the branch's first code commit only.
 
 **Tracker.** Where issues are kept: the `tracker` setting in `andon.yaml`.
 `github:OWNER/REPO` keeps them as that GitHub repo's Issues; a folder path
