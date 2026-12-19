@@ -373,7 +373,9 @@ issue is a comment it posts on every change; the latest one is the issue. A
 done issue is closed. Blockers and the parent use GitHub's own dependencies
 and sub-issues. Evidence files stay in the evidence folder (B-TRACK-05),
 and the record keeps their hashes. Agents change issues only through
-`andon`.
+`andon`. A record comment shows one line of what changed, with its JSON
+folded away in a collapsed block, and it holds nothing about the machine
+that wrote it: no checkout path (each reader uses its own clone).
 
 ### B-TRACK-08 The GitHub tracker needs only `gh api`
 Every call the GitHub tracker makes is `gh api` against GitHub's REST API:
