@@ -436,6 +436,16 @@ whoever merges make the merge commit: in a merge it does not hold the
 merged files to the committing role's lane, since each was checked when it
 was committed, and still scans them for credentials.
 
+### B-WORKFLOW-04 A merged pull request that closes the issue finishes it
+When a GitHub issue waits in a state with a move to done that asks for no
+evidence (merge-ready, in the built-in workflow) and GitHub shows it closed
+by the merge of a pull request in the same repo that referenced it, the
+next `andon issue brief` records that move itself, as `merged`, with the
+pull request as its evidence, whoever's turn the state was, under any
+workflow the issue saved. The merge is the fact the move records, so it
+asks no one. An issue closed any other way stays as its record says, and
+andon reopens it as before.
+
 ### B-WORKFLOW-02 An issue finishes under the workflow it started with
 When an issue is created, andon saves a copy of the repo's workflow in
 the evidence store and records its fingerprint on the issue. Every move and
