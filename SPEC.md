@@ -274,7 +274,12 @@ seen in another.
 ### B-TRACK-05 Evidence needs no setup, whichever the tracker
 Evidence files go in `ANDON_EVIDENCE`, else beside a tracker folder someone
 named, else in `.git/andon/evidence`, for GitHub trackers too, so a gate pass
-recorded in one worktree is found by a review in another.
+recorded in one worktree is found by a review in another. With a GitHub
+tracker and no `ANDON_EVIDENCE`, each file is also posted, compressed, as
+comments on one closed issue labelled `andon-evidence` that andon opens the
+first time, so another clone, machine or CI runner reads an issue's saved
+workflow and its evidence: a file missing from the folder is fetched from
+there, kept only if its bytes match their hash, and saved in the folder.
 
 ### B-TRACK-07 An issue can be found from plain words
 `andon issue find [--next ROLE] [WORDS...]` lists the open issues whose
