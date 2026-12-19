@@ -2096,13 +2096,14 @@ func warnSimilar(s tracker.Backend, repo, title string) {
 // histories that do not replay through the graph, and evidence that is gone
 // or changed.
 func auditFindings() []string {
-	blocking, onMain := pushFindings()
-	return append(onMain, blocking...)
+	blocking, elsewhere := pushFindings()
+	return append(elsewhere, blocking...)
 }
 
-// pushFindings is the audit split for a push: findings about commits
-// already on the main branch, which no push can change, and the rest.
-func pushFindings() (blocking, onMain []string) {
+// pushFindings is the audit split for a push: findings this push can
+// fix, and the rest (elsewhere): commits already on the main branch, which
+// no push can change, and issues built on other branches.
+func pushFindings() (blocking, elsewhere []string) {
 	cfg, err := load()
 	if err != nil {
 		return []string{err.Error()}, nil
@@ -2119,25 +2120,32 @@ func pushFindings() (blocking, onMain []string) {
 	for _, c := range commits {
 		found := commitFindings(cfg, c, added[c.Hash])
 		if merged[c.Hash] {
-			onMain = append(onMain, found...)
+			elsewhere = append(elsewhere, found...)
 		} else {
 			blocking = append(blocking, found...)
 		}
 	}
 	s, err := store()
 	if err != nil {
-		return append(blocking, err.Error()), onMain
+		return append(blocking, err.Error()), elsewhere
 	}
 	all, err := s.All()
 	if err != nil {
-		return append(blocking, err.Error()), onMain
+		return append(blocking, err.Error()), elsewhere
 	}
+	current, _ := gitOut(".", "rev-parse", "--abbrev-ref", "HEAD")
+	current = strings.TrimSpace(current)
 	for _, is := range all {
-		if is.Repo == cfg.Name {
+		if is.Repo != cfg.Name {
+			continue
+		}
+		if is.Branch == "" || is.Branch == current {
 			blocking = append(blocking, issueFindings(s, is)...)
+		} else {
+			elsewhere = append(elsewhere, issueFindings(s, is)...)
 		}
 	}
-	return blocking, onMain
+	return blocking, elsewhere
 }
 
 // commitFindings audits one commit: its role and lane, and the lines it
@@ -2220,9 +2228,9 @@ func cmdAudit() error {
 // verifyAudit is the audit as a push sees it: findings about commits
 // already on main are shown, and only the rest fail.
 func verifyAudit() error {
-	blocking, onMain := pushFindings()
-	for _, f := range onMain {
-		fmt.Println("audit (already on main; a push cannot change it):", f)
+	blocking, elsewhere := pushFindings()
+	for _, f := range elsewhere {
+		fmt.Println("audit (on main or another branch's issue; this push cannot change it):", f)
 	}
 	if len(blocking) == 0 {
 		fmt.Println("audit: ok")
