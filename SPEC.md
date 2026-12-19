@@ -281,6 +281,21 @@ the person, the status names the choices and the command for each. The
 record comments stay the issue's record; the description is regenerated from
 them and is not audited.
 
+### B-WATCH-01 The person's approval on GitHub can start an agent
+`andon watch`, offered at the end of `andon init` in a repo with a GitHub
+tracker, sets up, once, what starts an agent when the person comments
+`/approve` or `/revise` on an issue: it writes the GitHub Actions
+workflow andon-watch.yml in the repo's workflows folder, one that runs
+only on a new issue comment by the login in `person_github` whose first
+line starts with one of those, and has an agent run `andon issue brief N`
+(which records the comment, I-PERSON-05) and carry on role after role. It
+then stores the agent's token as the repository secret the workflow reads,
+with `gh secret set`, from what the person pastes at the terminal; with no
+terminal it prints that command instead. An existing workflow file is
+never overwritten, and a repo with no `person_github` or no GitHub tracker
+is refused with the setting it lacks. Nothing else in andon needs the
+workflow: without it, the next agent that runs andon picks the comment up.
+
 ### B-INIT-06 andon runs at the top of a git repo
 Every command but `guide`, `version` and `guard` runs only in the top folder of
 a git repo: andon's evidence is git's (commits, their messages, the tree a
