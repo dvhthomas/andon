@@ -15,7 +15,8 @@ const watchWorkflow = ".github/workflows/andon-watch.yml"
 // watchSecret is the repository secret the workflow's agent signs in with.
 const watchSecret = "CLAUDE_CODE_OAUTH_TOKEN"
 
-// watchTemplate is the workflow, for the person's GitHub login (%[1]s). It
+// watchTemplate is the workflow, for the person's GitHub login (%[1]s), the
+// token's secret (%[2]s) and the andon version to install (%[3]s). It
 // is an adapter for one agent (Claude Code's GitHub action); andon's core
 // only writes it.
 const watchTemplate = `name: andon watch
@@ -57,7 +58,7 @@ jobs:
           go-version: stable
 
       - name: Install andon
-        run: go install github.com/dvhthomas/andon/cmd/andon@latest
+        run: go install github.com/dvhthomas/andon/cmd/andon@%[3]s
 
       - name: Work the issue
         uses: anthropics/claude-code-action@v1
@@ -109,7 +110,7 @@ func cmdWatch(args []string) error {
 		if err := os.MkdirAll(filepath.Dir(watchWorkflow), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(watchWorkflow, fmt.Appendf(nil, watchTemplate, cfg.PersonGitHub, watchSecret), 0o644); err != nil {
+		if err := os.WriteFile(watchWorkflow, fmt.Appendf(nil, watchTemplate, cfg.PersonGitHub, watchSecret, watchVersion(buildVersion())), 0o644); err != nil {
 			return err
 		}
 		fmt.Printf("wrote: %s (commit it to the main branch)\n", watchWorkflow)
@@ -128,4 +129,27 @@ func cmdWatch(args []string) error {
 	}
 	fmt.Printf("secret: %s stored in %s\n", watchSecret, repo)
 	return nil
+}
+
+// buildVersion is the version this andon was built as: a release's, or
+// the module version Go recorded ("" when it recorded none).
+func buildVersion() string {
+	if version != "dev" {
+		return "v" + strings.TrimPrefix(version, "v")
+	}
+	if info := buildInfo(); info != nil {
+		return info.Main.Version
+	}
+	return ""
+}
+
+// watchVersion is what the workflow installs: the version that wrote it,
+// so the agent's andon reads the comment the way this one would, or main
+// when this build has no version go install can fetch (a local build, or
+// one with uncommitted changes).
+func watchVersion(build string) string {
+	if !strings.HasPrefix(build, "v") || strings.Contains(build, "+dirty") {
+		return "main"
+	}
+	return build
 }

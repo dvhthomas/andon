@@ -124,7 +124,9 @@ one runs, run `andon watch` once. It writes andon-watch.yml in the repo's
 GitHub workflows folder, a GitHub Actions workflow that runs only on your own `/approve` or
 `/revise` comments and has an agent run `andon issue brief N` and carry on,
 and stores the agent's token as a repository secret with `gh secret set`.
-Commit the workflow to the main branch. It is optional; delete the file to
+The workflow installs the andon version that wrote it; run `andon watch` again
+after deleting the file to move it to a newer one. Commit the workflow to the
+main branch. It is optional; delete the file to
 stop it. You can comment
 from github.com, the mobile app, Slack's GitHub app, or `gh`. If you ask an
 agent in chat to approve, it posts the comment for you; GitHub marks it as

@@ -85,3 +85,28 @@ func TestInitOffersTheWatcherForAGitHubTracker(t *testing.T) {
 		t.Fatalf("github:\n%s\nlocal:\n%s", initNext(gh), initNext(local))
 	}
 }
+
+// spec: B-WATCH-01
+func TestTheWatcherInstallsTheAndonThatWroteIt(t *testing.T) {
+	cases := map[string]string{
+		"v0.2.5":                               "v0.2.5",
+		"v0.2.6-0.20261219004839-bb4838fa253e": "v0.2.6-0.20261219004839-bb4838fa253e",
+		"(devel)":                              "main",
+		"":                                     "main",
+	}
+	for build, want := range cases {
+		if got := watchVersion(build); got != want {
+			t.Errorf("watchVersion(%q) = %q, want %q", build, got, want)
+		}
+	}
+
+	labRepo(t)
+	personConfirm(t, "agent\nperson_github: dvhthomas\ntracker: \"github:lab/issues\"")
+	secretsSet(t, "", nil)
+	captureStdout(t, func() error { return cmdWatch(nil) })
+	wf, _ := os.ReadFile(watchWorkflow)
+	want := "cmd/andon@" + watchVersion(buildVersion())
+	if !strings.Contains(string(wf), want) || strings.Contains(string(wf), "@latest") {
+		t.Fatalf("the workflow does not install %q:\n%s", want, wf)
+	}
+}
