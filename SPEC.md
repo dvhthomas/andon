@@ -127,6 +127,16 @@ holds the fix passes without it and is refused. A branch that changes no code
 is refused. The red run's output goes to the evidence store and into the
 issue's history. Only a person, from needs-person, can move past it.
 
+### B-RED-03 The failing tests can be committed through a test-running hook
+A repo whose pre-commit hook runs its tests cannot otherwise commit the
+failing tests on their own (B-RED-01). `andon hook red-commit` exits 0 when
+the staged change would be the branch's red commit: on a branch other than
+main, the first commit since it left main that changes code, staging some
+code. Otherwise it exits 1, saying why. A hook may skip its test run for that
+one commit (`andon hook red-commit || run the tests`); the red check proves
+later that those tests fail without the code, and every later commit runs
+them.
+
 ### B-RED-02 A red run with no failing-test line is labelled unconfirmed
 The exit status alone decides a red run. When the repo sets the optional
 `failure_line` and no output line matches it, the run still counts, but its
