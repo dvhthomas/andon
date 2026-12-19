@@ -47,3 +47,40 @@ func TestBytesComeBackOnlyWhileTheyMatchTheirHash(t *testing.T) {
 		t.Fatal("changed bytes were returned")
 	}
 }
+
+// shelf is a remote copy of the store, as another machine sees it.
+type shelf map[string][]byte
+
+func (r shelf) Share(sum, ext string, b []byte) error {
+	r[sum+ext] = append([]byte{}, b...)
+	return nil
+}
+
+func (r shelf) Fetch(sum, ext string) ([]byte, bool, error) {
+	b, ok := r[sum+ext]
+	return b, ok, nil
+}
+
+// spec: B-TRACK-05
+func TestEvidenceSavedOnOneMachineIsReadOnAnother(t *testing.T) {
+	remote := shelf{}
+	here := Store{Dir: t.TempDir(), Remote: remote}
+	sum, err := here.PutBytes([]byte("workflow v1\n"), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	there := Store{Dir: t.TempDir(), Remote: remote}
+	got, err := there.Read(sum, ".json")
+	if err != nil || string(got) != "workflow v1\n" {
+		t.Fatalf("another machine could not read it: %q %v", got, err)
+	}
+	if _, err := os.Stat(there.Path(sum, ".json")); err != nil {
+		t.Fatal("the fetched file was not kept in the folder")
+	}
+
+	remote[sum+".json"] = []byte("workflow v2\n")
+	elsewhere := Store{Dir: t.TempDir(), Remote: remote}
+	if err := elsewhere.Verify(sum, ".json"); err == nil {
+		t.Fatal("a remote copy whose bytes do not match the hash was accepted")
+	}
+}

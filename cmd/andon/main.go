@@ -1166,7 +1166,8 @@ func store() (tracker.Backend, error) {
 }
 
 // evStore is where evidence files go: ANDON_EVIDENCE, else beside a tracker
-// folder someone named, else .git/andon/evidence.
+// folder someone named, else .git/andon/evidence, shared through the GitHub
+// tracker when there is one.
 func evStore() evidence.Store {
 	if d := os.Getenv("ANDON_EVIDENCE"); d != "" {
 		return evidence.Store{Dir: d}
@@ -1175,8 +1176,20 @@ func evStore() evidence.Store {
 		return evidence.Store{Dir: filepath.Join(where, "evidence")}
 	}
 	dir, _ := andonDir()
-	return evidence.Store{Dir: filepath.Join(dir, "evidence")}
+	st := evidence.Store{Dir: filepath.Join(dir, "evidence")}
+	// A GitHub tracker is shared by every clone and machine, so the
+	// evidence it names is too (B-TRACK-05).
+	if where, _, err := trackerWhere(); err == nil {
+		if repo, ok := strings.CutPrefix(where, "github:"); ok && evidenceRun != nil {
+			st.Remote = tracker.GitHubEvidence{G: tracker.GitHub{Repo: repo, Run: evidenceRun}}
+		}
+	}
+	return st
 }
+
+// evidenceRun runs gh for the shared evidence copy. Tests set it to nil, or
+// to a fake.
+var evidenceRun = tracker.GHCLI
 
 // workflowExt is the extension a workflow copy is stored under.
 const workflowExt = ".workflow.json"

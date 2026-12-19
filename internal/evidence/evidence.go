@@ -15,8 +15,20 @@ import (
 	"strings"
 )
 
-// Store is a directory of evidence named by hash.
-type Store struct{ Dir string }
+// Store is a directory of evidence named by hash, and optionally a remote
+// copy that other machines share.
+type Store struct {
+	Dir    string
+	Remote Remote
+}
+
+// Remote is a copy of the store other clones and machines can reach, such
+// as comments on the GitHub tracker. Fetch reports false when it holds no
+// such file.
+type Remote interface {
+	Share(sum, ext string, b []byte) error
+	Fetch(sum, ext string) ([]byte, bool, error)
+}
 
 // Put copies file into the store and returns its hash. Putting the same
 // bytes twice is a no-op.
@@ -34,6 +46,18 @@ func (s Store) Put(file string) (string, error) {
 	dst := s.Path(sum, file)
 	if _, err := os.Stat(dst); err == nil {
 		return sum, nil
+	}
+	if s.Remote != nil {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		b, err := io.ReadAll(f)
+		if err != nil {
+			return "", err
+		}
+		if err := s.Remote.Share(sum, ext(file), b); err != nil {
+			return "", fmt.Errorf("sharing evidence %.12s: %w", sum, err)
+		}
 	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return "", err
@@ -58,12 +82,41 @@ func (s Store) Put(file string) (string, error) {
 // Path is where a hash is stored. The original extension is kept so a
 // viewer knows a video from a log.
 func (s Store) Path(sum, original string) string {
-	return filepath.Join(s.Dir, sum+strings.ToLower(filepath.Ext(original)))
+	return filepath.Join(s.Dir, sum+ext(original))
+}
+
+// ext is the extension a file is stored under.
+func ext(original string) string { return strings.ToLower(filepath.Ext(original)) }
+
+// fetch copies a file missing from the folder from the remote, when it has
+// one whose bytes match the hash.
+func (s Store) fetch(sum, original string) error {
+	b, ok, err := s.Remote.Fetch(sum, ext(original))
+	if err != nil {
+		return fmt.Errorf("evidence %.12s is missing from %s, and fetching it failed: %w", sum, s.Dir, err)
+	}
+	if !ok {
+		return fmt.Errorf("evidence %.12s is missing from %s and from the shared copy", sum, s.Dir)
+	}
+	h := sha256.Sum256(b)
+	if got := hex.EncodeToString(h[:]); got != sum {
+		return fmt.Errorf("evidence %.12s: the shared copy has changed (now %.12s)", sum, got)
+	}
+	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(s.Path(sum, original), b, 0o644)
 }
 
 // Verify reports whether the stored bytes still match their name.
 func (s Store) Verify(sum, original string) error {
 	f, err := os.Open(s.Path(sum, original))
+	if err != nil && s.Remote != nil {
+		if ferr := s.fetch(sum, original); ferr != nil {
+			return ferr
+		}
+		f, err = os.Open(s.Path(sum, original))
+	}
 	if err != nil {
 		return fmt.Errorf("evidence %.12s is missing from %s", sum, s.Dir)
 	}
