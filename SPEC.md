@@ -494,7 +494,10 @@ checkout prints the commit it was built from. The guide names the version that p
 
 ### I-SPEC-01 Unproven behaviour only shrinks
 A branch may not leave an item unproven that was proven at its base, and an
-item it adds must be cited by a test at its tip.
+item it adds must be cited by a test at its tip once the branch changes code.
+A branch that only writes the spec (the plan the person reviews) may add
+items with no test yet: their tests arrive with the build, on the branch
+that changes code.
 
 ### I-CONC-01 Concurrent writers do not lose work
 Many agents may create and move issues at once: every create gets its own ID,
