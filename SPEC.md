@@ -280,6 +280,9 @@ comments on one closed issue labelled `andon-evidence` that andon opens the
 first time, so another clone, machine or CI runner reads an issue's saved
 workflow and its evidence: a file missing from the folder is fetched from
 there, kept only if its bytes match their hash, and saved in the folder.
+A file already in the folder is shared when stored again, and
+`andon evidence share` sends every file in the folder, for files stored
+before sharing existed.
 
 ### B-TRACK-07 An issue can be found from plain words
 `andon issue find [--next ROLE] [WORDS...]` lists the open issues whose
