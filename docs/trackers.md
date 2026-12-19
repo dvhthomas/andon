@@ -124,6 +124,9 @@ one runs, run `andon watch` once. It writes andon-watch.yml in the repo's
 GitHub workflows folder, a GitHub Actions workflow that runs only on your own `/approve` or
 `/revise` comments and has an agent run `andon issue brief N` and carry on,
 and stores the agent's token as a repository secret with `gh secret set`.
+The workflow signs in with either a token from `claude setup-token` or an
+Anthropic API key; with no terminal to hand, make a key in a browser and add
+it as `ANTHROPIC_API_KEY` on the repo's Actions secrets page.
 The workflow installs the andon version that wrote it; run `andon watch` again
 after deleting the file to move it to a newer one. Commit the workflow to the
 main branch. It is optional; delete the file to

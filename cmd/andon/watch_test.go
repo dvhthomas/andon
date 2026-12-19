@@ -110,3 +110,28 @@ func TestTheWatcherInstallsTheAndonThatWroteIt(t *testing.T) {
 		t.Fatalf("the workflow does not install %q:\n%s", want, wf)
 	}
 }
+
+// spec: B-WATCH-01
+func TestTheWatcherTakesAnAPIKeyAsWellAsASubscriptionToken(t *testing.T) {
+	labRepo(t)
+	personConfirm(t, "agent\nperson_github: dvhthomas\ntracker: \"github:lab/issues\"")
+	set := secretsSet(t, "sk-ant-api03-test", nil)
+	captureStdout(t, func() error { return cmdWatch(nil) })
+	wf, _ := os.ReadFile(watchWorkflow)
+	for _, want := range []string{"secrets." + watchSecret, "secrets." + watchAPIKeySecret} {
+		if !strings.Contains(string(wf), want) {
+			t.Errorf("the workflow does not read %q:\n%s", want, wf)
+		}
+	}
+	if len(*set) != 1 || (*set)[0] != "lab/issues "+watchAPIKeySecret+"=sk-ant-api03-test" {
+		t.Fatalf("an API key was not stored as the API key's secret: %q", *set)
+	}
+
+	// With no terminal, the person is told both ways.
+	os.Remove(watchWorkflow)
+	secretsSet(t, "", errNoTerminal)
+	out := captureStdout(t, func() error { return cmdWatch(nil) })
+	if !strings.Contains(out, watchAPIKeySecret) || !strings.Contains(out, "github.com/lab/issues/settings/secrets/actions") {
+		t.Fatalf("the no-terminal advice does not offer an API key on the secrets page:\n%s", out)
+	}
+}
