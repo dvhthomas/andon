@@ -270,6 +270,13 @@ func commands() []command {
 			Run:      cmdHook,
 		},
 		{
+			Name: "evidence share", Group: groupChecks,
+			Summary:  "send this machine's evidence files to the tracker's shared copy",
+			About:    "With a GitHub tracker, andon shares each evidence file it stores, so any clone or machine can read it. Files this machine stored before that are only in its own folder; this sends every one of them, skipping those already shared. Without a GitHub tracker, or with ANDON_EVIDENCE set, there is no shared copy and it says so.",
+			Examples: []example{{"andon evidence share", "after upgrading, on each machine that recorded evidence"}},
+			Run:      cmdEvidenceShare,
+		},
+		{
 			Name: "hook red-commit", Group: groupChecks,
 			Summary:  "say whether a pre-commit hook may let this commit's tests fail",
 			About:    "Exits 0 when the staged change would be the branch's red commit: on a branch other than main, the first commit since it left main that changes code. The red check takes that commit as the failing tests on their own, so a pre-commit hook that runs the tests can skip them for it, and only it: `andon hook red-commit || <your test command>`. The red check proves later that those tests fail without the code, and every later commit runs them. Exits 1, saying why, for any other commit.",

@@ -1187,6 +1187,21 @@ func evStore() evidence.Store {
 	return st
 }
 
+// cmdEvidenceShare sends the evidence files in this machine's folder to the
+// tracker's shared copy (B-TRACK-05).
+func cmdEvidenceShare(args []string) error {
+	if len(args) > 0 {
+		return callErr("evidence share", "`andon evidence share` takes no arguments")
+	}
+	st := evStore()
+	n, err := st.ShareAll()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("shared: %d evidence file(s) from %s\n", n, st.Dir)
+	return nil
+}
+
 // evidenceRun runs gh for the shared evidence copy. Tests set it to nil, or
 // to a fake.
 var evidenceRun = tracker.GHCLI

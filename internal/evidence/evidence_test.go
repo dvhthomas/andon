@@ -84,3 +84,37 @@ func TestEvidenceSavedOnOneMachineIsReadOnAnother(t *testing.T) {
 		t.Fatal("a remote copy whose bytes do not match the hash was accepted")
 	}
 }
+
+// spec: B-TRACK-05
+func TestAFileStoredBeforeSharingIsSharedWhenStoredAgain(t *testing.T) {
+	dir := t.TempDir()
+	sum, err := Store{Dir: dir}.PutBytes([]byte("gate pass\n"), ".txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := shelf{}
+	if _, err := (Store{Dir: dir, Remote: remote}).PutBytes([]byte("gate pass\n"), ".txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := remote[sum+".txt"]; !ok {
+		t.Fatal("a file already in the folder was not shared when stored again")
+	}
+}
+
+// spec: B-TRACK-05
+func TestEverythingInTheFolderCanBeSharedAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	a, _ := Store{Dir: dir}.PutBytes([]byte("a\n"), ".txt")
+	b, _ := Store{Dir: dir}.PutBytes([]byte("{}"), ".json")
+	remote := shelf{}
+	n, err := Store{Dir: dir, Remote: remote}.ShareAll()
+	if err != nil || n != 2 {
+		t.Fatalf("shared %d, err %v", n, err)
+	}
+	if _, ok := remote[a+".txt"]; !ok {
+		t.Fatal("a.txt not shared")
+	}
+	if _, ok := remote[b+".json"]; !ok {
+		t.Fatal("b.json not shared")
+	}
+}
