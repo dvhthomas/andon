@@ -1,0 +1,87 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/dvhthomas/andon/internal/config"
+)
+
+// secretsSet records what andon watch stores with gh, and answers the
+// token prompt with typed.
+func secretsSet(t *testing.T, typed string, err error) *[]string {
+	t.Helper()
+	var set []string
+	oldAsk, oldSet := askSecret, setSecret
+	askSecret = func(string) (string, error) { return typed, err }
+	setSecret = func(repo, name, value string) error {
+		set = append(set, repo+" "+name+"="+value)
+		return nil
+	}
+	t.Cleanup(func() { askSecret, setSecret = oldAsk, oldSet })
+	return &set
+}
+
+// spec: B-WATCH-01
+func TestWatchSetsUpAnAgentThatStartsOnThePersonsApproval(t *testing.T) {
+	labRepo(t)
+	personConfirm(t, "agent\nperson_github: dvhthomas\ntracker: \"github:lab/issues\"")
+	set := secretsSet(t, "sk-test-token", nil)
+	out := captureStdout(t, func() error { return cmdWatch(nil) })
+	wf, err := os.ReadFile(watchWorkflow)
+	if err != nil {
+		t.Fatalf("no workflow written: %v\n%s", err, out)
+	}
+	for _, want := range []string{"issue_comment", "'dvhthomas'", "/approve", "/revise", "andon issue brief", watchSecret} {
+		if !strings.Contains(string(wf), want) {
+			t.Errorf("the workflow lacks %q:\n%s", want, wf)
+		}
+	}
+	if len(*set) != 1 || (*set)[0] != "lab/issues "+watchSecret+"=sk-test-token" {
+		t.Fatalf("the token was not stored as the repo's secret: %q", *set)
+	}
+
+	// Run again: the person's own edits to the workflow are kept.
+	mustWrite(t, watchWorkflow, "# mine\n")
+	captureStdout(t, func() error { return cmdWatch(nil) })
+	if b, _ := os.ReadFile(watchWorkflow); string(b) != "# mine\n" {
+		t.Fatal("andon watch overwrote an existing workflow")
+	}
+}
+
+// spec: B-WATCH-01
+func TestWatchWithNoTerminalSaysHowToStoreTheToken(t *testing.T) {
+	labRepo(t)
+	personConfirm(t, "agent\nperson_github: dvhthomas\ntracker: \"github:lab/issues\"")
+	set := secretsSet(t, "", errNoTerminal)
+	out := captureStdout(t, func() error { return cmdWatch(nil) })
+	if len(*set) != 0 || !strings.Contains(out, "gh secret set "+watchSecret+" --repo lab/issues") {
+		t.Fatalf("stored %q; printed:\n%s", *set, out)
+	}
+}
+
+// spec: B-WATCH-01
+func TestWatchNeedsThePersonsLoginAndAGitHubTracker(t *testing.T) {
+	labRepo(t)
+	secretsSet(t, "x", nil)
+	if err := cmdWatch(nil); err == nil || !strings.Contains(err.Error(), "github:OWNER/REPO") {
+		t.Fatalf("a repo with a local tracker: %v", err)
+	}
+	personConfirm(t, "agent\ntracker: \"github:lab/issues\"")
+	if err := cmdWatch(nil); err == nil || !strings.Contains(err.Error(), "person_github") {
+		t.Fatalf("a repo that names no person: %v", err)
+	}
+	if _, err := os.Stat(watchWorkflow); err == nil {
+		t.Fatal("a refused watch wrote the workflow")
+	}
+}
+
+// spec: B-WATCH-01
+func TestInitOffersTheWatcherForAGitHubTracker(t *testing.T) {
+	gh, local := config.Defaults(), config.Defaults()
+	gh.Tracker = "github:lab/issues"
+	if !strings.Contains(initNext(gh), "andon watch") || strings.Contains(initNext(local), "andon watch") {
+		t.Fatalf("github:\n%s\nlocal:\n%s", initNext(gh), initNext(local))
+	}
+}

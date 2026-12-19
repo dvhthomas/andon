@@ -228,7 +228,15 @@ func cmdInit(args []string) error {
 		}
 		fmt.Printf("changed: %s (%s)\n", o.path, o.how)
 	}
-	fmt.Println(`
+	cfg, _ := load()
+	fmt.Println(initNext(cfg))
+	return nil
+}
+
+// initNext is what init tells the person to do after it writes the repo's
+// settings.
+func initNext(cfg config.Config) string {
+	next := `
 Next:
   1. Read andon.yaml: every setting is explained there.
   2. Commit everything init wrote, yourself, in your own terminal: the commit
@@ -236,8 +244,13 @@ Next:
      you to confirm, because these are andon's settings. An agent
      cannot make this commit. Commit only what init wrote: a commit that
      also changes code needs a Learned: line too (andon guide explains it).
-  3. Run andon check, then andon gate. andon guide explains the rest.`)
-	return nil
+  3. Run andon check, then andon gate. andon guide explains the rest.`
+	if strings.HasPrefix(cfg.Tracker, "github:") {
+		next += `
+  4. Optional: to have an agent start as soon as you comment /approve on an
+     issue, set person_github in andon.yaml and run andon watch, once.`
+	}
+	return next
 }
 
 // briefLine is what tells an agent that opened the repo with an issue number

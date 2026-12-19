@@ -170,6 +170,14 @@ func commands() []command {
 			Run:      func([]string) error { return cmdGuide() },
 		},
 		{
+			Name: "watch", Group: groupRepo,
+			Summary: "once: start an agent when the person approves on a GitHub issue",
+			About: "Sets up, once, what starts an agent as soon as the person comments /approve or /revise on a GitHub issue. It writes " + "`" + watchWorkflow + "`" + ", a GitHub Actions workflow that runs only on a new comment by andon.yaml's person_github starting with one of those, and has the agent run `andon issue brief N` (which records the comment as the person's move) and carry on role after role. Then it asks for the agent's token (from `claude setup-token`) and stores it as the repository secret " + watchSecret + " with `gh secret set`; with no terminal, or nothing pasted, it prints that command for the person to run.\n\n" +
+				"Needs tracker: github:OWNER/REPO and person_github in andon.yaml. An existing workflow file is never overwritten. It is optional: without it, the next agent that runs andon on the issue picks the comment up.",
+			Examples: []example{{"andon watch", "write the workflow and store the agent's token"}},
+			Run:      cmdWatch,
+		},
+		{
 			Name: "version", Group: groupRepo,
 			Summary:  "the version this binary was released as",
 			About:    "Prints the release version and the commit it was built from. Use it to say which andon you ran when reporting a problem, or to check an upgrade took. A binary built with `go install` prints the module version it was installed at; one built with `go build` in a checkout prints `dev` with the commit, marked modified if the checkout had uncommitted changes. `andon --version` and `andon -v` do the same. The guide names this version too.",

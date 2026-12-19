@@ -117,7 +117,15 @@ to move it on, or `/revise <reason>` to send it back. The comment changes
 nothing by itself: the next agent that runs `andon issue brief N` finds
 it, andon checks it on GitHub, records the move and briefs the next role.
 An agent can also make the move directly with `andon issue move N STATE
---as person --comment <its URL>`. Nothing needs to watch the issue. You can comment
+--as person --comment <its URL>`. Nothing needs to watch the issue.
+
+To have an agent start as soon as you comment, rather than the next time
+one runs, run `andon watch` once. It writes andon-watch.yml in the repo's
+GitHub workflows folder, a GitHub Actions workflow that runs only on your own `/approve` or
+`/revise` comments and has an agent run `andon issue brief N` and carry on,
+and stores the agent's token as a repository secret with `gh secret set`.
+Commit the workflow to the main branch. It is optional; delete the file to
+stop it. You can comment
 from github.com, the mobile app, Slack's GitHub app, or `gh`. If you ask an
 agent in chat to approve, it posts the comment for you; GitHub marks it as
 posted through the agent's app, and the record says it was relayed. With
