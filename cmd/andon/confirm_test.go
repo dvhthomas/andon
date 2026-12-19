@@ -14,6 +14,8 @@ import (
 // runs it: a test that wants one answers it itself (dialogAnswers).
 func TestMain(m *testing.M) {
 	askDialog = func(string) confirm.Answer { return confirm.Unavailable }
+	// No test reaches GitHub for the shared evidence copy.
+	evidenceRun = nil
 	os.Exit(m.Run())
 }
 

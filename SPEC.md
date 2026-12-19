@@ -127,6 +127,16 @@ holds the fix passes without it and is refused. A branch that changes no code
 is refused. The red run's output goes to the evidence store and into the
 issue's history. Only a person, from needs-person, can move past it.
 
+### B-RED-03 The failing tests can be committed through a test-running hook
+A repo whose pre-commit hook runs its tests cannot otherwise commit the
+failing tests on their own (B-RED-01). `andon hook red-commit` exits 0 when
+the staged change would be the branch's red commit: on a branch other than
+main, the first commit since it left main that changes code, staging some
+code. Otherwise it exits 1, saying why. A hook may skip its test run for that
+one commit (`andon hook red-commit || run the tests`); the red check proves
+later that those tests fail without the code, and every later commit runs
+them.
+
 ### B-RED-02 A red run with no failing-test line is labelled unconfirmed
 The exit status alone decides a red run. When the repo sets the optional
 `failure_line` and no output line matches it, the run still counts, but its
@@ -264,7 +274,12 @@ seen in another.
 ### B-TRACK-05 Evidence needs no setup, whichever the tracker
 Evidence files go in `ANDON_EVIDENCE`, else beside a tracker folder someone
 named, else in `.git/andon/evidence`, for GitHub trackers too, so a gate pass
-recorded in one worktree is found by a review in another.
+recorded in one worktree is found by a review in another. With a GitHub
+tracker and no `ANDON_EVIDENCE`, each file is also posted, compressed, as
+comments on one closed issue labelled `andon-evidence` that andon opens the
+first time, so another clone, machine or CI runner reads an issue's saved
+workflow and its evidence: a file missing from the folder is fetched from
+there, kept only if its bytes match their hash, and saved in the folder.
 
 ### B-TRACK-07 An issue can be found from plain words
 `andon issue find [--next ROLE] [WORDS...]` lists the open issues whose
@@ -291,10 +306,16 @@ line starts with one of those, and has an agent run `andon issue brief N`
 (which records the comment, I-PERSON-05) and carry on role after role. It
 then stores the agent's token as the repository secret the workflow reads,
 with `gh secret set`, from what the person pastes at the terminal; with no
-terminal it prints that command instead. An existing workflow file is
+terminal it prints that command instead. The workflow signs in with either
+a Claude subscription token (`claude setup-token`) or an Anthropic API key,
+whichever secret is set, so a person with no terminal can make a key in a
+browser and add it on the repo's secrets page; a pasted API key is stored
+under the API key's secret. An existing workflow file is
 never overwritten, and a repo with no `person_github` or no GitHub tracker
-is refused with the setting it lacks. Nothing else in andon needs the
-workflow: without it, the next agent that runs andon picks the comment up.
+is refused with the setting it lacks. The workflow installs the andon
+version that wrote it (main, for a build with no version), since a newer
+andon than the last release may be what reads the comment. Nothing else in
+andon needs the workflow: without it, the next agent that runs andon picks the comment up.
 
 ### B-INIT-06 andon runs at the top of a git repo
 Every command but `guide`, `version` and `guard` runs only in the top folder of
@@ -420,6 +441,16 @@ whoever merges make the merge commit: in a merge it does not hold the
 merged files to the committing role's lane, since each was checked when it
 was committed, and still scans them for credentials.
 
+### B-WORKFLOW-04 A merged pull request that closes the issue finishes it
+When a GitHub issue waits in a state with a move to done that asks for no
+evidence (merge-ready, in the built-in workflow) and GitHub shows it closed
+by the merge of a pull request in the same repo that referenced it, the
+next `andon issue brief` records that move itself, as `merged`, with the
+pull request as its evidence, whoever's turn the state was, under any
+workflow the issue saved. The merge is the fact the move records, so it
+asks no one. An issue closed any other way stays as its record says, and
+andon reopens it as before.
+
 ### B-WORKFLOW-02 An issue finishes under the workflow it started with
 When an issue is created, andon saves a copy of the repo's workflow in
 the evidence store and records its fingerprint on the issue. Every move and
@@ -492,7 +523,10 @@ checkout prints the commit it was built from. The guide names the version that p
 
 ### I-SPEC-01 Unproven behaviour only shrinks
 A branch may not leave an item unproven that was proven at its base, and an
-item it adds must be cited by a test at its tip.
+item it adds must be cited by a test at its tip once the branch changes code.
+A branch that only writes the spec (the plan the person reviews) may add
+items with no test yet: their tests arrive with the build, on the branch
+that changes code.
 
 ### I-CONC-01 Concurrent writers do not lose work
 Many agents may create and move issues at once: every create gets its own ID,

@@ -15,7 +15,18 @@ const watchWorkflow = ".github/workflows/andon-watch.yml"
 // watchSecret is the repository secret the workflow's agent signs in with.
 const watchSecret = "CLAUDE_CODE_OAUTH_TOKEN"
 
-// watchTemplate is the workflow, for the person's GitHub login (%[1]s). It
+// watchAPIKeySecret is the other way in: an Anthropic API key, which the
+// person can make in a browser when they have no terminal for
+// `claude setup-token`. The workflow uses whichever is set.
+const watchAPIKeySecret = "ANTHROPIC_API_KEY"
+
+// apiKeyPrefix starts every Anthropic API key; a subscription token does
+// not start with it.
+const apiKeyPrefix = "sk-ant-api"
+
+// watchTemplate is the workflow, for the person's GitHub login (%[1]s), the
+// token's secret (%[2]s), the andon version to install (%[3]s) and the API
+// key's secret (%[4]s). It
 // is an adapter for one agent (Claude Code's GitHub action); andon's core
 // only writes it.
 const watchTemplate = `name: andon watch
@@ -57,12 +68,13 @@ jobs:
           go-version: stable
 
       - name: Install andon
-        run: go install github.com/dvhthomas/andon/cmd/andon@latest
+        run: go install github.com/dvhthomas/andon/cmd/andon@%[3]s
 
       - name: Work the issue
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.%[2]s }}
+          anthropic_api_key: ${{ secrets.%[4]s }}
           claude_args: "--max-turns 400 --allowedTools Bash,Read,Edit,MultiEdit,Write,Glob,Grep"
           prompt: >-
             Run andon issue brief ${{ github.event.issue.number }} and follow
@@ -109,23 +121,58 @@ func cmdWatch(args []string) error {
 		if err := os.MkdirAll(filepath.Dir(watchWorkflow), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(watchWorkflow, fmt.Appendf(nil, watchTemplate, cfg.PersonGitHub, watchSecret), 0o644); err != nil {
+		if err := os.WriteFile(watchWorkflow, fmt.Appendf(nil, watchTemplate, cfg.PersonGitHub, watchSecret, watchVersion(buildVersion()), watchAPIKeySecret), 0o644); err != nil {
 			return err
 		}
 		fmt.Printf("wrote: %s (commit it to the main branch)\n", watchWorkflow)
 	}
-	command := fmt.Sprintf("gh secret set %s --repo %s", watchSecret, repo)
-	token, err := askSecret(fmt.Sprintf("Paste the agent's token for %s (from `claude setup-token`), or press Enter to skip: ", watchSecret))
+	token, err := askSecret("Paste the agent's token (from `claude setup-token`) or an Anthropic API key, or press Enter to skip: ")
 	switch {
 	case errors.Is(err, errNoTerminal) || (err == nil && strings.TrimSpace(token) == ""):
-		fmt.Printf("secret: not set. Store the agent's token once, in your own terminal:\n  claude setup-token\n  %s\n", command)
+		fmt.Printf("secret: not set. Store one, once. In your own terminal:\n  claude setup-token\n  gh secret set %s --repo %s\n"+
+			"or, with no terminal, make an Anthropic API key and add it as %s at https://github.com/%s/settings/secrets/actions/new\n",
+			watchSecret, repo, watchAPIKeySecret, repo)
 		return nil
 	case err != nil:
 		return err
 	}
-	if err := setSecret(repo, watchSecret, strings.TrimSpace(token)); err != nil {
+	token = strings.TrimSpace(token)
+	name := secretFor(token)
+	if err := setSecret(repo, name, token); err != nil {
 		return err
 	}
-	fmt.Printf("secret: %s stored in %s\n", watchSecret, repo)
+	fmt.Printf("secret: %s stored in %s\n", name, repo)
 	return nil
+}
+
+// secretFor is the secret a pasted value belongs in: an API key's, or the
+// subscription token's.
+func secretFor(token string) string {
+	if strings.HasPrefix(token, apiKeyPrefix) {
+		return watchAPIKeySecret
+	}
+	return watchSecret
+}
+
+// buildVersion is the version this andon was built as: a release's, or
+// the module version Go recorded ("" when it recorded none).
+func buildVersion() string {
+	if version != "dev" {
+		return "v" + strings.TrimPrefix(version, "v")
+	}
+	if info := buildInfo(); info != nil {
+		return info.Main.Version
+	}
+	return ""
+}
+
+// watchVersion is what the workflow installs: the version that wrote it,
+// so the agent's andon reads the comment the way this one would, or main
+// when this build has no version go install can fetch (a local build, or
+// one with uncommitted changes).
+func watchVersion(build string) string {
+	if !strings.HasPrefix(build, "v") || strings.Contains(build, "+dirty") {
+		return "main"
+	}
+	return build
 }

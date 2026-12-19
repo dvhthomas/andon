@@ -102,6 +102,9 @@ func Move(is Issue, w Workflow, to, actor string, p Proof, now time.Time) (Issue
 	if to == is.State {
 		return is, "", fmt.Errorf("#%d is already in %s", is.ID, to)
 	}
+	if actor == MergedActor {
+		return moveByMerge(is, w, to, p, now)
+	}
 	if is.State == NeedsPerson {
 		if actor != "person" {
 			return is, "", fmt.Errorf("#%d needs a person; %s cannot move it", is.ID, actor)

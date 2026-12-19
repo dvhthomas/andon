@@ -198,3 +198,40 @@ func TestTheBriefPicksUpThePersonsComment(t *testing.T) {
 		t.Fatalf("with no comment the brief should say it is the person's turn: %v", err)
 	}
 }
+
+// mergedStore is a tracker on which a merged pull request closed some
+// issues.
+type mergedStore struct {
+	tracker.Backend
+	closedBy map[int]string
+}
+
+func (m mergedStore) ClosedByMerge(issue int) (string, bool, error) {
+	url, ok := m.closedBy[issue]
+	return url, ok, nil
+}
+
+// spec: B-WORKFLOW-04
+func TestTheBriefFinishesAnIssueAMergeClosed(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	local, _ := store()
+	pr := "https://github.com/lab/issues/pull/9"
+	s := mergedStore{Backend: local, closedBy: map[int]string{1: pr, 2: pr}}
+	for _, state := range []string{"merge-ready", "building"} {
+		if _, err := s.Create(func(int) tracker.Issue {
+			return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: state}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := captureStdout(t, func() error { return issueBrief(s, []string{"1"}) })
+	is, _ := s.Get(1)
+	if is.State != tracker.Done || is.History[len(is.History)-1].Evidence != pr || !strings.Contains(out, pr) {
+		t.Fatalf("the merge did not finish #1: %s\n%s", is.State, out)
+	}
+	captureStdout(t, func() error { return issueBrief(s, []string{"2"}) })
+	if is, _ := s.Get(2); is.State != "building" {
+		t.Fatalf("a merge finished an issue whose state has no move to done: %s", is.State)
+	}
+}

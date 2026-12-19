@@ -124,13 +124,22 @@ one runs, run `andon watch` once. It writes andon-watch.yml in the repo's
 GitHub workflows folder, a GitHub Actions workflow that runs only on your own `/approve` or
 `/revise` comments and has an agent run `andon issue brief N` and carry on,
 and stores the agent's token as a repository secret with `gh secret set`.
-Commit the workflow to the main branch. It is optional; delete the file to
+The workflow signs in with either a token from `claude setup-token` or an
+Anthropic API key; with no terminal to hand, make a key in a browser and add
+it as `ANTHROPIC_API_KEY` on the repo's Actions secrets page.
+The workflow installs the andon version that wrote it; run `andon watch` again
+after deleting the file to move it to a newer one. Commit the workflow to the
+main branch. It is optional; delete the file to
 stop it. You can comment
 from github.com, the mobile app, Slack's GitHub app, or `gh`. If you ask an
 agent in chat to approve, it posts the comment for you; GitHub marks it as
 posted through the agent's app, and the record says it was relayed. With
 `person_confirm: agent` as well, an agent can instead relay what you said
 in chat with `--said`, so you approve whichever way is to hand.
+
+When a pull request that says `Closes #N` merges, GitHub closes the issue;
+the next `andon issue brief N` records that as the move to done, with the pull
+request as its evidence, so nobody moves it by hand.
 
 Ordinary comments are fine: people and agents may discuss an issue in
 comments; andon reads only its own records.

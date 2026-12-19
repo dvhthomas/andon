@@ -88,6 +88,12 @@ func legal(w Workflow, e Event, uses map[string]int) string {
 	if err != nil {
 		return err.Error()
 	}
+	if e.Actor == MergedActor {
+		if e.To != Done || len(edge.Accepts) > 0 || e.Evidence == "" {
+			return fmt.Sprintf("a merge finishes an issue, naming its pull request, from a state whose move to done needs no evidence; %s → %s is not that", e.From, e.To)
+		}
+		return ""
+	}
 	if edge.Actor != e.Actor {
 		return fmt.Sprintf("%s → %s is for %s, not %s", edge.From, edge.To, edge.Actor, e.Actor)
 	}

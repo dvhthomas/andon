@@ -138,18 +138,28 @@ func Check(cfg config.Config, commits []Commit, headFiles []string, spec SpecAtH
 var specItem = regexp.MustCompile(`^[BIJ]-[A-Z0-9]+-\d{2}$`)
 
 // SpecRatchet reports spec items unproven at the tip that were proven at
-// the base. A proof may not be lost, and a new item arrives with
-// its test. Items unproven since adoption stay allowed until someone proves
+// the base, and, once the branch changes code, items it added with no test.
+// A proof may not be lost; a new item arrives with its test, though a
+// branch that only writes the spec may add items whose tests come with the
+// build. Items unproven since adoption stay allowed until someone proves
 // them.
-func SpecRatchet(cfg config.Config, uncitedAtBase, uncitedAtHead []string) []check.Problem {
-	before := map[string]bool{}
-	for _, id := range uncitedAtBase {
-		before[id] = true
+func SpecRatchet(cfg config.Config, commits []Commit, base, head SpecAtHead) []check.Problem {
+	known, unproven := map[string]bool{}, map[string]bool{}
+	for _, id := range base.IDs {
+		known[id] = true
 	}
+	for _, id := range base.Uncited {
+		known[id], unproven[id] = true, true
+	}
+	building := touches(cfg, commits, config.Code)
 	var out []check.Problem
-	for _, id := range uncitedAtHead {
-		if !before[id] {
-			out = append(out, check.Problem{Rule: "spec", Path: cfg.Spec, Msg: id + " has no test citing it; this branch added the item or lost its test. Cite it from a test with `spec: " + id + "`"})
+	for _, id := range head.Uncited {
+		switch {
+		case unproven[id]:
+		case known[id]:
+			out = append(out, check.Problem{Rule: "spec", Path: cfg.Spec, Msg: id + " lost the test citing it; cite it from a test with `spec: " + id + "`"})
+		case building:
+			out = append(out, check.Problem{Rule: "spec", Path: cfg.Spec, Msg: id + " has no test citing it; this branch added the item and changes code, so cite it from a test with `spec: " + id + "`"})
 		}
 	}
 	return out

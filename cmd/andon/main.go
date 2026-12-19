@@ -622,15 +622,17 @@ func readBranch(baseFlag string) (branchState, []check.Problem, error) {
 	headUncited := headTrace.Uncited
 	problems := branch.Check(cfg, commits, head, branch.SpecAtHead{IDs: headTrace.IDs, Uncited: headUncited})
 
-	var baseUncited []string
+	var baseSpec branch.SpecAtHead
 	if base != "" {
 		baseFS, err := branch.OpenRev(".", base)
 		if err != nil {
 			return branchState{}, nil, err
 		}
-		baseUncited = check.Uncited(baseFS, cfg)
+		baseFiles, _ := baseFS.Files()
+		baseTrace, _ := check.TraceSpec(baseFS, cfg, baseFiles)
+		baseSpec = branch.SpecAtHead{IDs: baseTrace.IDs, Uncited: baseTrace.Uncited}
 	}
-	problems = append(problems, branch.SpecRatchet(cfg, baseUncited, headUncited)...)
+	problems = append(problems, branch.SpecRatchet(cfg, commits, baseSpec, branch.SpecAtHead{IDs: headTrace.IDs, Uncited: headUncited})...)
 	problems = append(problems, specCollisions(cfg)...)
 
 	changed := map[string]bool{}
@@ -1164,7 +1166,8 @@ func store() (tracker.Backend, error) {
 }
 
 // evStore is where evidence files go: ANDON_EVIDENCE, else beside a tracker
-// folder someone named, else .git/andon/evidence.
+// folder someone named, else .git/andon/evidence, shared through the GitHub
+// tracker when there is one.
 func evStore() evidence.Store {
 	if d := os.Getenv("ANDON_EVIDENCE"); d != "" {
 		return evidence.Store{Dir: d}
@@ -1173,8 +1176,20 @@ func evStore() evidence.Store {
 		return evidence.Store{Dir: filepath.Join(where, "evidence")}
 	}
 	dir, _ := andonDir()
-	return evidence.Store{Dir: filepath.Join(dir, "evidence")}
+	st := evidence.Store{Dir: filepath.Join(dir, "evidence")}
+	// A GitHub tracker is shared by every clone and machine, so the
+	// evidence it names is too (B-TRACK-05).
+	if where, _, err := trackerWhere(); err == nil {
+		if repo, ok := strings.CutPrefix(where, "github:"); ok && evidenceRun != nil {
+			st.Remote = tracker.GitHubEvidence{G: tracker.GitHub{Repo: repo, Run: evidenceRun}}
+		}
+	}
+	return st
 }
+
+// evidenceRun runs gh for the shared evidence copy. Tests set it to nil, or
+// to a fake.
+var evidenceRun = tracker.GHCLI
 
 // workflowExt is the extension a workflow copy is stored under.
 const workflowExt = ".workflow.json"
@@ -1834,6 +1849,10 @@ func issueBrief(s tracker.Backend, args []string) error {
 	if err != nil {
 		return err
 	}
+	if moved, err := pickUpMerge(s, is, w); err != nil || moved {
+		// A merge leaves the issue done: there is no next step to brief.
+		return err
+	}
 	role := w.Next(is.State)
 	if role == "person" {
 		moved, err := pickUpComment(s, is, w)
@@ -2423,6 +2442,37 @@ func versionString(version, commit string, info *debug.BuildInfo) string {
 // issue: the GitHub one.
 type commentApprover interface {
 	Approval(issue int, id int64, person string) (tracker.Approval, error)
+}
+
+// mergeFinder is a tracker that can tell when a merged pull request closed
+// an issue: the GitHub one.
+type mergeFinder interface {
+	ClosedByMerge(issue int) (string, bool, error)
+}
+
+// pickUpMerge finishes an issue that a merged pull request closed, when its
+// state has a move to done (B-WORKFLOW-04), and says whether it moved it.
+func pickUpMerge(s tracker.Backend, is tracker.Issue, w tracker.Workflow) (bool, error) {
+	f, ok := s.(mergeFinder)
+	if !ok || is.State == tracker.Done {
+		return false, nil
+	}
+	if _, err := w.Edge(is.State, tracker.Done); err != nil {
+		return false, nil //nolint:nilerr // no move to done from here: nothing to pick up
+	}
+	url, closed, err := f.ClosedByMerge(is.ID)
+	if err != nil || !closed {
+		return false, err
+	}
+	p := tracker.Proof{Kind: tracker.MergeEv, Ref: url}
+	if _, err := s.Update(is.ID, func(cur tracker.Issue) (tracker.Issue, error) {
+		next, _, err := tracker.Move(cur, w, tracker.Done, tracker.MergedActor, p, time.Now().UTC())
+		return next, err
+	}); err != nil {
+		return false, err
+	}
+	fmt.Printf("picked up the merge of %s: moved #%d to %s\n\n", url, is.ID, tracker.Done)
+	return true, nil
 }
 
 // commentFinder is a tracker that can find the person's newest /approve or
