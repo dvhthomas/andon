@@ -2117,7 +2117,7 @@ func auditFindings() []string {
 
 // pushFindings is the audit split for a push: findings this push can
 // fix, and the rest (elsewhere): commits already on the main branch, which
-// no push can change, and issues built on other branches.
+// no push can change, and issues not built on this branch.
 func pushFindings() (blocking, elsewhere []string) {
 	cfg, err := load()
 	if err != nil {
@@ -2154,7 +2154,7 @@ func pushFindings() (blocking, elsewhere []string) {
 		if is.Repo != cfg.Name {
 			continue
 		}
-		if is.Branch == "" || is.Branch == current {
+		if is.Branch != "" && is.Branch == current {
 			blocking = append(blocking, issueFindings(s, is)...)
 		} else {
 			elsewhere = append(elsewhere, issueFindings(s, is)...)
