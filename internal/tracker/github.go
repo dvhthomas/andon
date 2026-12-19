@@ -259,6 +259,9 @@ func parseRecord(body string) (Issue, error) {
 }
 
 func recordBody(is Issue) ([]byte, error) {
+	// The checkout path is the writer's machine's; every reader works in
+	// its own clone, and the path would only leak where it lives.
+	is.Dir = ""
 	raw, err := json.MarshalIndent(is, "", "  ")
 	if err != nil {
 		return nil, err
@@ -268,7 +271,7 @@ func recordBody(is Issue) ([]byte, error) {
 		e := is.History[n-1]
 		what = fmt.Sprintf("#%d: %s → %s by %s", is.ID, e.From, e.To, e.Actor)
 	}
-	return fmt.Appendf(nil, "%s\n**andon record %d.** %s. Written by `andon`; do not edit, the audit checks it.\n\n```json\n%s\n```\n",
+	return fmt.Appendf(nil, "%s\n**andon record %d.** %s. Written by `andon`; do not edit, the audit checks it.\n\n<details><summary>Record</summary>\n\n```json\n%s\n```\n\n</details>\n",
 		recordMarker, is.Version, what, raw), nil
 }
 

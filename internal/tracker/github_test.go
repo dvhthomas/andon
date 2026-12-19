@@ -632,3 +632,23 @@ func TestThePersonsNewestCommandIsFoundOnTheIssue(t *testing.T) {
 		t.Fatalf("want comment %d, got %d, %v, %v", want, id, ok, err)
 	}
 }
+
+// spec: B-TRACK-01
+func TestARecordFoldsItsJSONAndKeepsNoLocalPath(t *testing.T) {
+	is := Issue{ID: 4, Title: "t", State: "building", Dir: "/home/someone/src/app", Version: 2}
+	body, err := recordBody(is)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(body)
+	if strings.Contains(s, "/home/someone") {
+		t.Fatalf("the record carries the writer's checkout path:\n%s", s)
+	}
+	if !strings.Contains(s, "<details>") || strings.Index(s, "<details>") > strings.Index(s, "```json") {
+		t.Fatalf("the record's JSON is not folded away:\n%s", s)
+	}
+	back, err := parseRecord(s)
+	if err != nil || back.ID != 4 || back.State != "building" {
+		t.Fatalf("the record does not read back: %+v %v", back, err)
+	}
+}
