@@ -1836,6 +1836,10 @@ func issueBrief(s tracker.Backend, args []string) error {
 	if err != nil {
 		return err
 	}
+	if moved, err := pickUpMerge(s, is, w); err != nil || moved {
+		// A merge leaves the issue done: there is no next step to brief.
+		return err
+	}
 	role := w.Next(is.State)
 	if role == "person" {
 		moved, err := pickUpComment(s, is, w)
@@ -2425,6 +2429,37 @@ func versionString(version, commit string, info *debug.BuildInfo) string {
 // issue: the GitHub one.
 type commentApprover interface {
 	Approval(issue int, id int64, person string) (tracker.Approval, error)
+}
+
+// mergeFinder is a tracker that can tell when a merged pull request closed
+// an issue: the GitHub one.
+type mergeFinder interface {
+	ClosedByMerge(issue int) (string, bool, error)
+}
+
+// pickUpMerge finishes an issue that a merged pull request closed, when its
+// state has a move to done (B-WORKFLOW-04), and says whether it moved it.
+func pickUpMerge(s tracker.Backend, is tracker.Issue, w tracker.Workflow) (bool, error) {
+	f, ok := s.(mergeFinder)
+	if !ok || is.State == tracker.Done {
+		return false, nil
+	}
+	if _, err := w.Edge(is.State, tracker.Done); err != nil {
+		return false, nil //nolint:nilerr // no move to done from here: nothing to pick up
+	}
+	url, closed, err := f.ClosedByMerge(is.ID)
+	if err != nil || !closed {
+		return false, err
+	}
+	p := tracker.Proof{Kind: tracker.MergeEv, Ref: url}
+	if _, err := s.Update(is.ID, func(cur tracker.Issue) (tracker.Issue, error) {
+		next, _, err := tracker.Move(cur, w, tracker.Done, tracker.MergedActor, p, time.Now().UTC())
+		return next, err
+	}); err != nil {
+		return false, err
+	}
+	fmt.Printf("picked up the merge of %s: moved #%d to %s\n\n", url, is.ID, tracker.Done)
+	return true, nil
 }
 
 // commentFinder is a tracker that can find the person's newest /approve or

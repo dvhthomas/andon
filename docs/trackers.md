@@ -137,6 +137,10 @@ posted through the agent's app, and the record says it was relayed. With
 `person_confirm: agent` as well, an agent can instead relay what you said
 in chat with `--said`, so you approve whichever way is to hand.
 
+When a pull request that says `Closes #N` merges, GitHub closes the issue;
+the next `andon issue brief N` records that as the move to done, with the pull
+request as its evidence, so nobody moves it by hand.
+
 Ordinary comments are fine: people and agents may discuss an issue in
 comments; andon reads only its own records.
 
