@@ -291,7 +291,11 @@ line starts with one of those, and has an agent run `andon issue brief N`
 (which records the comment, I-PERSON-05) and carry on role after role. It
 then stores the agent's token as the repository secret the workflow reads,
 with `gh secret set`, from what the person pastes at the terminal; with no
-terminal it prints that command instead. An existing workflow file is
+terminal it prints that command instead. The workflow signs in with either
+a Claude subscription token (`claude setup-token`) or an Anthropic API key,
+whichever secret is set, so a person with no terminal can make a key in a
+browser and add it on the repo's secrets page; a pasted API key is stored
+under the API key's secret. An existing workflow file is
 never overwritten, and a repo with no `person_github` or no GitHub tracker
 is refused with the setting it lacks. The workflow installs the andon
 version that wrote it (main, for a build with no version), since a newer
