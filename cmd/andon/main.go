@@ -903,7 +903,7 @@ func recordPass(id int, as, tree string, failures int, counted bool, outFile, te
 func cmdVerify(args []string) error {
 	err1 := cmdCheck()
 	err2 := cmdBranch(args)
-	err4 := cmdAudit()
+	err4 := verifyAudit()
 	var err3 error
 	if err1 == nil && err2 == nil {
 		err3 = cmdGate(nil)
@@ -2064,46 +2064,88 @@ func warnSimilar(s tracker.Backend, repo, title string) {
 // histories that do not replay through the graph, and evidence that is gone
 // or changed.
 func auditFindings() []string {
+	blocking, onMain := pushFindings()
+	return append(onMain, blocking...)
+}
+
+// pushFindings is the audit split for a push: findings about commits
+// already on the main branch, which no push can change, and the rest.
+func pushFindings() (blocking, onMain []string) {
 	cfg, err := load()
 	if err != nil {
-		return []string{err.Error()}
+		return []string{err.Error()}, nil
 	}
-	var out []string
 	commits, err := branch.Read(".", cfg.AdoptedAt)
 	if err != nil {
-		return []string{err.Error()}
-	}
-	for _, p := range branch.Audit(cfg, commits) {
-		out = append(out, p.String())
+		return []string{err.Error()}, nil
 	}
 	added, err := branch.Added(".", cfg.AdoptedAt)
 	if err != nil {
-		return append(out, err.Error())
+		return []string{err.Error()}, nil
 	}
+	merged := mainCommits(cfg)
 	for _, c := range commits {
-		for path, text := range added[c.Hash] {
-			if glob.Any(cfg.Ignore, path) {
-				continue
-			}
-			for _, f := range secrets.Scan(path, text) {
-				out = append(out, fmt.Sprintf("secret: %.7s: adds what looks like a %s to %s; rotate it, it is in the history", c.Hash, f.Kind, path))
-			}
+		found := commitFindings(cfg, c, added[c.Hash])
+		if merged[c.Hash] {
+			onMain = append(onMain, found...)
+		} else {
+			blocking = append(blocking, found...)
 		}
 	}
 	s, err := store()
 	if err != nil {
-		return append(out, err.Error())
+		return append(blocking, err.Error()), onMain
 	}
 	all, err := s.All()
 	if err != nil {
-		return append(out, err.Error())
+		return append(blocking, err.Error()), onMain
 	}
 	for _, is := range all {
 		if is.Repo == cfg.Name {
-			out = append(out, issueFindings(s, is)...)
+			blocking = append(blocking, issueFindings(s, is)...)
+		}
+	}
+	return blocking, onMain
+}
+
+// commitFindings audits one commit: its role and lane, and the lines it
+// adds for secrets.
+func commitFindings(cfg config.Config, c branch.Commit, added map[string]string) []string {
+	var out []string
+	for _, p := range branch.Audit(cfg, []branch.Commit{c}) {
+		out = append(out, p.String())
+	}
+	for path, text := range added {
+		if glob.Any(cfg.Ignore, path) {
+			continue
+		}
+		for _, f := range secrets.Scan(path, text) {
+			out = append(out, fmt.Sprintf("secret: %.7s: adds what looks like a %s to %s; rotate it, it is in the history", c.Hash, f.Kind, path))
 		}
 	}
 	return out
+}
+
+// mainCommits are the commits since adoption already on the main branch:
+// origin's copy when there is one, else the local branch.
+func mainCommits(cfg config.Config) map[string]bool {
+	ref := "origin/" + cfg.Main
+	if _, err := gitOut(".", "rev-parse", "-q", "--verify", ref); err != nil {
+		ref = cfg.Main
+	}
+	rng := ref
+	if cfg.AdoptedAt != "" {
+		rng = cfg.AdoptedAt + ".." + ref
+	}
+	out, err := gitOut(".", "rev-list", rng)
+	merged := map[string]bool{}
+	if err != nil {
+		return merged
+	}
+	for h := range strings.FieldsSeq(out) {
+		merged[h] = true
+	}
+	return merged
 }
 
 // issueFindings audits one issue: its history replays, each piece of
@@ -2141,6 +2183,23 @@ func cmdAudit() error {
 		fmt.Println("audit:", f)
 	}
 	return fmt.Errorf("audit: %d finding(s)", len(findings))
+}
+
+// verifyAudit is the audit as a push sees it: findings about commits
+// already on main are shown, and only the rest fail.
+func verifyAudit() error {
+	blocking, onMain := pushFindings()
+	for _, f := range onMain {
+		fmt.Println("audit (already on main; a push cannot change it):", f)
+	}
+	if len(blocking) == 0 {
+		fmt.Println("audit: ok")
+		return nil
+	}
+	for _, f := range blocking {
+		fmt.Println("audit:", f)
+	}
+	return fmt.Errorf("audit: %d finding(s)", len(blocking))
 }
 
 // guide prints docs/process/guide.md with its tables filled from the rules
