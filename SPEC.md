@@ -448,7 +448,8 @@ was committed, and still scans them for credentials.
 When a GitHub issue waits in a state with a move to done that asks for no
 evidence (merge-ready, in the built-in workflow) and GitHub shows it closed
 by the merge of a pull request in the same repo that referenced it, the
-next `andon issue brief` records that move itself, as `merged`, with the
+next `andon issue brief`, or any role's `andon issue move N done`, records
+that move itself, as `merged`, with the
 pull request as its evidence, whoever's turn the state was, under any
 workflow the issue saved. The merge is the fact the move records, so it
 asks no one. An issue closed any other way stays as its record says, and
