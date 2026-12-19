@@ -1488,6 +1488,15 @@ func issueMove(s tracker.Backend, args []string) error {
 	if err != nil {
 		return err
 	}
+	if to == tracker.Done {
+		// A merged pull request that closed the issue is the move to done,
+		// whoever asks for it (B-WORKFLOW-04).
+		if w, err := workflowOf(current); err == nil {
+			if moved, err := pickUpMerge(s, current, w); err != nil || moved {
+				return err
+			}
+		}
+	}
 	if *as != "person" {
 		if f := issueFindings(s, current); len(f) > 0 {
 			return fmt.Errorf("audit: #%d's record does not hold up, so no agent may move it:\n  %s\na person pulls it with `issue move %d needs-person --as person --reason ...`", id, strings.Join(f, "\n  "), id)
