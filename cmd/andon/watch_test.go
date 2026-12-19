@@ -128,7 +128,9 @@ func TestTheWatcherTakesAnAPIKeyAsWellAsASubscriptionToken(t *testing.T) {
 	}
 
 	// With no terminal, the person is told both ways.
-	os.Remove(watchWorkflow)
+	if err := os.Remove(watchWorkflow); err != nil {
+		t.Fatal(err)
+	}
 	secretsSet(t, "", errNoTerminal)
 	out := captureStdout(t, func() error { return cmdWatch(nil) })
 	if !strings.Contains(out, watchAPIKeySecret) || !strings.Contains(out, "github.com/lab/issues/settings/secrets/actions") {
