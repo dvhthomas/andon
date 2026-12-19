@@ -1051,3 +1051,25 @@ func TestTheReviewerCanCommitAMerge(t *testing.T) {
 		t.Fatalf("outside a merge the reviewer's lane was not kept: %v", err)
 	}
 }
+
+// spec: B-AUDIT-03
+func TestVerifyDoesNotBlockAPushOnMainsHistory(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	commit(t, map[string]string{"main.go": "package x\n\n// merged without a role\n"})
+	if all := strings.Join(auditFindings(), "\n"); !strings.Contains(all, "no Role") {
+		t.Fatalf("the audit should still report main's commit with no role: %q", all)
+	}
+	mustGit(t, ".", "checkout", "-q", "-b", "issue-1")
+	mustWrite(t, "impl.go", "package x\n\n// built\n")
+	mustGit(t, ".", "add", "-A")
+	mustGit(t, ".", "commit", "-q", "--no-verify", "-m", "build\n\nRole: developer")
+	blocking, onMain := pushFindings()
+	if len(blocking) != 0 || !strings.Contains(strings.Join(onMain, "\n"), "no Role") {
+		t.Fatalf("main's history blocked the push: blocking %q, on main %q", blocking, onMain)
+	}
+	commit(t, map[string]string{"impl.go": "package x\n\n// unsigned\n"})
+	if blocking, _ := pushFindings(); !strings.Contains(strings.Join(blocking, "\n"), "no Role") {
+		t.Fatalf("the branch's own commit with no role was not blocking: %q", blocking)
+	}
+}
