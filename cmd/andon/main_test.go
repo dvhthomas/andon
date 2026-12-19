@@ -1073,3 +1073,29 @@ func TestVerifyDoesNotBlockAPushOnMainsHistory(t *testing.T) {
 		t.Fatalf("the branch's own commit with no role was not blocking: %q", blocking)
 	}
 }
+
+// spec: B-AUDIT-03
+func TestVerifyIsNotBlockedByAnotherBranchsIssue(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	mustGit(t, ".", "checkout", "-q", "-b", "mine")
+	s, _ := store()
+	for _, b := range []string{"theirs", "mine"} {
+		if _, err := s.Create(func(int) tracker.Issue {
+			return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "building", Branch: b,
+				History: []tracker.Event{{From: "proposed", To: "building", Actor: "pm"}}}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocking, elsewhere := pushFindings()
+	if !strings.Contains(strings.Join(elsewhere, "\n"), "#1") || strings.Contains(strings.Join(blocking, "\n"), "#1") {
+		t.Fatalf("another branch's issue blocked the push: blocking %q, shown %q", blocking, elsewhere)
+	}
+	if !strings.Contains(strings.Join(blocking, "\n"), "#2") {
+		t.Fatalf("this branch's own issue did not block: %q", blocking)
+	}
+	if all := strings.Join(auditFindings(), "\n"); !strings.Contains(all, "#1") || !strings.Contains(all, "#2") {
+		t.Fatalf("andon audit should still report both: %q", all)
+	}
+}

@@ -44,9 +44,9 @@ func (s Store) Put(file string) (string, error) {
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	dst := s.Path(sum, file)
-	if _, err := os.Stat(dst); err == nil {
-		return sum, nil
-	}
+	_, statErr := os.Stat(dst)
+	// Shared even when the folder has it already: it may predate sharing.
+	// Share does nothing when the remote holds it.
 	if s.Remote != nil {
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
 			return "", err
@@ -58,6 +58,9 @@ func (s Store) Put(file string) (string, error) {
 		if err := s.Remote.Share(sum, ext(file), b); err != nil {
 			return "", fmt.Errorf("sharing evidence %.12s: %w", sum, err)
 		}
+	}
+	if statErr == nil {
+		return sum, nil
 	}
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return "", err
@@ -155,4 +158,27 @@ func (s Store) Read(sum, ext string) ([]byte, error) {
 		return nil, err
 	}
 	return os.ReadFile(s.Path(sum, ext))
+}
+
+// ShareAll shares every file in the folder, for files stored before the
+// store had a remote, and reports how many it went through.
+func (s Store) ShareAll() (int, error) {
+	if s.Remote == nil {
+		return 0, fmt.Errorf("%s has no shared copy to send its files to", s.Dir)
+	}
+	entries, err := os.ReadDir(s.Dir)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if _, err := s.Put(filepath.Join(s.Dir, e.Name())); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }

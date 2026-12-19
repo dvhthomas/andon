@@ -280,6 +280,9 @@ comments on one closed issue labelled `andon-evidence` that andon opens the
 first time, so another clone, machine or CI runner reads an issue's saved
 workflow and its evidence: a file missing from the folder is fetched from
 there, kept only if its bytes match their hash, and saved in the folder.
+A file already in the folder is shared when stored again, and
+`andon evidence share` sends every file in the folder, for files stored
+before sharing existed.
 
 ### B-TRACK-07 An issue can be found from plain words
 `andon issue find [--next ROLE] [WORDS...]` lists the open issues whose
@@ -503,7 +506,10 @@ audits that issue first and is refused on a finding; a person's move is not,
 so the person can always pull the issue and fix it. In `andon verify`, a
 finding about a commit already on the main branch (origin's copy, else the
 local one) is shown but does not fail it: a push cannot change that history,
-and it would otherwise block every branch. `andon audit` still fails on it.
+and it would otherwise block every branch. Likewise a finding about an issue
+built on another branch is shown but does not fail it: only the issues whose
+branch is the one being pushed, and issues with no branch yet, block the push.
+`andon audit` still fails on all of them.
 
 ### B-GUARD-01 Agent harnesses can stop an edit before it happens
 `andon guard` refuses, with exit status 2, a tool call that would change
