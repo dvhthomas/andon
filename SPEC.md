@@ -293,8 +293,10 @@ then stores the agent's token as the repository secret the workflow reads,
 with `gh secret set`, from what the person pastes at the terminal; with no
 terminal it prints that command instead. An existing workflow file is
 never overwritten, and a repo with no `person_github` or no GitHub tracker
-is refused with the setting it lacks. Nothing else in andon needs the
-workflow: without it, the next agent that runs andon picks the comment up.
+is refused with the setting it lacks. The workflow installs the andon
+version that wrote it (main, for a build with no version), since a newer
+andon than the last release may be what reads the comment. Nothing else in
+andon needs the workflow: without it, the next agent that runs andon picks the comment up.
 
 ### B-INIT-06 andon runs at the top of a git repo
 Every command but `guide`, `version` and `guard` runs only in the top folder of
