@@ -1080,7 +1080,7 @@ func TestVerifyIsNotBlockedByAnotherBranchsIssue(t *testing.T) {
 	t.Setenv("ANDON_TRACKER", t.TempDir())
 	mustGit(t, ".", "checkout", "-q", "-b", "mine")
 	s, _ := store()
-	for _, b := range []string{"theirs", "mine"} {
+	for _, b := range []string{"theirs", "mine", ""} {
 		if _, err := s.Create(func(int) tracker.Issue {
 			return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "building", Branch: b,
 				History: []tracker.Event{{From: "proposed", To: "building", Actor: "pm"}}}
@@ -1094,6 +1094,9 @@ func TestVerifyIsNotBlockedByAnotherBranchsIssue(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(blocking, "\n"), "#2") {
 		t.Fatalf("this branch's own issue did not block: %q", blocking)
+	}
+	if strings.Contains(strings.Join(blocking, "\n"), "#3") {
+		t.Fatalf("an issue with no branch yet blocked the push: %q", blocking)
 	}
 	if all := strings.Join(auditFindings(), "\n"); !strings.Contains(all, "#1") || !strings.Contains(all, "#2") {
 		t.Fatalf("andon audit should still report both: %q", all)

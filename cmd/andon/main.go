@@ -1488,6 +1488,15 @@ func issueMove(s tracker.Backend, args []string) error {
 	if err != nil {
 		return err
 	}
+	if to == tracker.Done {
+		// A merged pull request that closed the issue is the move to done,
+		// whoever asks for it (B-WORKFLOW-04).
+		if w, err := workflowOf(current); err == nil {
+			if moved, err := pickUpMerge(s, current, w); err != nil || moved {
+				return err
+			}
+		}
+	}
 	if *as != "person" {
 		if f := issueFindings(s, current); len(f) > 0 {
 			return fmt.Errorf("audit: #%d's record does not hold up, so no agent may move it:\n  %s\na person pulls it with `issue move %d needs-person --as person --reason ...`", id, strings.Join(f, "\n  "), id)
@@ -2117,7 +2126,7 @@ func auditFindings() []string {
 
 // pushFindings is the audit split for a push: findings this push can
 // fix, and the rest (elsewhere): commits already on the main branch, which
-// no push can change, and issues built on other branches.
+// no push can change, and issues not built on this branch.
 func pushFindings() (blocking, elsewhere []string) {
 	cfg, err := load()
 	if err != nil {
@@ -2154,7 +2163,7 @@ func pushFindings() (blocking, elsewhere []string) {
 		if is.Repo != cfg.Name {
 			continue
 		}
-		if is.Branch == "" || is.Branch == current {
+		if is.Branch != "" && is.Branch == current {
 			blocking = append(blocking, issueFindings(s, is)...)
 		} else {
 			elsewhere = append(elsewhere, issueFindings(s, is)...)

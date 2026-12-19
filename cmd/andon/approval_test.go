@@ -235,3 +235,21 @@ func TestTheBriefFinishesAnIssueAMergeClosed(t *testing.T) {
 		t.Fatalf("a merge finished an issue whose state has no move to done: %s", is.State)
 	}
 }
+
+// spec: B-WORKFLOW-04
+func TestAnyRolesMoveToDoneRecordsTheMerge(t *testing.T) {
+	labRepo(t)
+	t.Setenv("ANDON_TRACKER", t.TempDir())
+	local, _ := store()
+	pr := "https://github.com/lab/issues/pull/9"
+	s := mergedStore{Backend: local, closedBy: map[int]string{1: pr}}
+	if _, err := s.Create(func(int) tracker.Issue {
+		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", Dir: ".", State: "merge-ready"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	captureStdout(t, func() error { return issueMove(s, []string{"1", "done", "--as", "reviewer"}) })
+	if is, _ := s.Get(1); is.State != tracker.Done || is.History[len(is.History)-1].Actor != tracker.MergedActor {
+		t.Fatalf("the reviewer's move to done did not record the merge: %s", is.State)
+	}
+}

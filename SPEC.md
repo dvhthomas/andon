@@ -448,7 +448,8 @@ was committed, and still scans them for credentials.
 When a GitHub issue waits in a state with a move to done that asks for no
 evidence (merge-ready, in the built-in workflow) and GitHub shows it closed
 by the merge of a pull request in the same repo that referenced it, the
-next `andon issue brief` records that move itself, as `merged`, with the
+next `andon issue brief`, or any role's `andon issue move N done`, records
+that move itself, as `merged`, with the
 pull request as its evidence, whoever's turn the state was, under any
 workflow the issue saved. The merge is the fact the move records, so it
 asks no one. An issue closed any other way stays as its record says, and
@@ -507,8 +508,9 @@ so the person can always pull the issue and fix it. In `andon verify`, a
 finding about a commit already on the main branch (origin's copy, else the
 local one) is shown but does not fail it: a push cannot change that history,
 and it would otherwise block every branch. Likewise a finding about an issue
-built on another branch is shown but does not fail it: only the issues whose
-branch is the one being pushed, and issues with no branch yet, block the push.
+built on another branch, or not yet built on any, is shown but does not fail
+it: only the issues whose recorded branch is the one being pushed block it
+(an issue's own moves still audit it first).
 `andon audit` still fails on all of them.
 
 ### B-GUARD-01 Agent harnesses can stop an edit before it happens
