@@ -570,6 +570,18 @@ Example: `andon issue answer 12 --question "Round per line?" --said -` with
 `per line, like the receipt` on standard input records that answer.
 Proven by: a command test on a local tracker.
 
+### B-SPECQ-03 The person reads the spec where they approve it
+When a move into an approval state (andon.yaml's `approvals`) hands over a
+file, and the tracker keeps issues on GitHub, andon posts that file's text
+on the issue in the same step, with the branch it is on and how to answer
+(`/approve`, or `/revise` and a reason). The person can then approve from
+the issue alone, without a copy that exists only in an agent's checkout.
+A file over 60,000 characters is cut there, and the comment says so.
+
+Example: specifying → spec-review with `--evidence specs/012-tax/spec.md`
+posts a comment that starts `### Spec for review` and holds the spec's text.
+Proven by: a command test with a tracker that records comments.
+
 ### B-ACCEPT-01 Acceptance tests come from the tester, before the code
 After planning the issue goes to `accepting`, the tester's turn. The tester
 writes, from the spec alone, tests that cite each of the issue's items and
