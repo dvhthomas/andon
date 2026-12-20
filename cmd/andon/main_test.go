@@ -309,27 +309,13 @@ func TestAnAgentCannotMoveAnIssueWhoseHistoryFailsTheAudit(t *testing.T) {
 // its history is one the audit accepts.
 func issueInBuilding(t *testing.T, s tracker.Backend, branchName string) tracker.Issue {
 	t.Helper()
-	t.Setenv("ANDON_ACT_FOR_PERSON", "lab test approves the spec")
 	is, err := s.Create(func(int) tracker.Issue {
 		return tracker.Issue{Title: "t", Type: "feature", Repo: "x", State: "proposed", Branch: branchName}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := filepath.Join(t.TempDir(), "spec.md")
-	mustWrite(t, spec, "# spec\n")
-	id := strconv.Itoa(is.ID)
-	for _, mv := range [][]string{
-		{"specifying", "--as", "pm"},
-		{"spec-review", "--as", "pm", "--evidence", spec},
-		{"approved", "--as", "person"},
-		{"planning", "--as", "architect"},
-		{"building", "--as", "architect", "--reason", "one change in impl.go"},
-	} {
-		if err := issueMove(s, append([]string{id}, mv...)); err != nil {
-			t.Fatalf("move to %s: %v", mv[0], err)
-		}
-	}
+	putIn(t, s, is.ID, "building")
 	got, _ := s.Get(is.ID)
 	return got
 }

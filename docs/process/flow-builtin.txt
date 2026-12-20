@@ -4,7 +4,8 @@
      v                                         v
   specifying <------------+                 reproducing
      |  pm: spec file     |                    |  tester: output of a failing test
-     |  [spec IDs unique] |                    v
+     |  [spec IDs unique, |                    v
+     |   questioned]      |
      v                    | person: rework  cited ---- pm: reason ----> needs-person
   spec-review ------------+                    |       (the spec cannot say)
      |  person approves                        |  pm: the spec ID it breaks
@@ -15,23 +16,33 @@
   planning
      |  architect: plan file, or a one-line reason
      v
+  accepting <-------------------------+
+     |  tester: failing tests from    |  developer: reason
+     |  the spec, before any code     |  (a test is wrong)
+     |  [accepted]                    |
+     v                                |
   building <--------------------------+
      |  developer: gate pass          |  tester or reviewer: failing output
      |  [red check]                   |  (rework, at most {{returns}} per issue;
      v                                |   or back to specifying with a reason)
   verifying --------------------------+
      |  tester: verification output   |
+     |  [tests kept]                  |
      v                                |
   reviewing --------------------------+
      |  reviewer: gate pass
      |  [red check, lanes, spec still proven, learned line,
-     |   branch includes latest main, no other branch changes the same files]
+     |   branch includes latest main, no other branch changes the same files,
+     |   tests kept, proven: each item fails before, passes after, as approved]
      v
   merge-ready
      |  reviewer merges on green, then moves it
      |  (the person, when approvals lists merge-ready)
      v
   done
+
+  questioned: the person's recorded answers, every challenger's points
+  answered, an example and a "Proven by:" line per item, what must not break.
 
   needs-person: any open issue can land here, sent by a cap or pulled aside
   by the person. Only the person moves it out.

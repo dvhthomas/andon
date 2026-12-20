@@ -63,16 +63,19 @@ func Lanes(cfg config.Config) map[string]config.Lane {
 func BuiltinLanes(cfg config.Config) map[string]config.Lane {
 	specLane := []string{cfg.Spec, "specs/*/spec.md", "specs/*/checklists/**", ".specify/memory/**", "**/AGENTS.md", "AGENTS.md"}
 	planLane := []string{"specs/*/plan.md", "specs/*/tasks.md", "specs/*/research.md", "specs/*/data-model.md", "specs/*/quickstart.md", "specs/*/contracts/**", cfg.Decisions + "/**"}
+	// Each challenger writes its own challenge to a spec, and no one else's.
+	challenge := func(role string) string { return "specs/*/challenges/" + role + ".md" }
+	allChallenges := "specs/*/challenges/**"
 	lanes := map[string]config.Lane{
 		"pm":        {Write: append(specLane, lessonHomes...)},
-		"architect": {Write: append(planLane, lessonHomes...)},
-		"developer": {Write: []string{"**"}, NeverWrite: append(append([]string{}, specLane...), ".specify/**")},
+		"architect": {Write: append(append(planLane, challenge("architect")), lessonHomes...)},
+		"developer": {Write: []string{"**"}, NeverWrite: append(append([]string{}, specLane...), ".specify/**", allChallenges)},
 		// The tester writes tests and the fixtures they need, in any language,
 		// so its lane is not limited by file names. A tester who also writes
 		// the code is caught by the red check: its tests then pass without
 		// the developer's commits.
-		"tester":   {Write: []string{"**"}, NeverWrite: append([]string{}, specLane...)},
-		"reviewer": {Write: lessonHomes},
+		"tester":   {Write: []string{"**"}, NeverWrite: append(append([]string{}, specLane...), challenge("architect"), challenge("reviewer"), challenge("pm"), challenge("developer"))},
+		"reviewer": {Write: append([]string{challenge("reviewer")}, lessonHomes...)},
 	}
 	maps.Copy(lanes, cfg.Lanes)
 	return lanes
@@ -100,6 +103,44 @@ func TestFiles(cfg config.Config, commits []Commit) []string {
 		seenCode = seenCode || changesCode
 	}
 	slices.Sort(out)
+	return out
+}
+
+// TesterFiles lists the code files tester commits wrote on the branch.
+func TesterFiles(cfg config.Config, commits []Commit) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range commits {
+		if first(c.Trailers["Role"]) != "tester" {
+			continue
+		}
+		for _, f := range c.Files {
+			if cfg.KindOf(f) == config.Code {
+				out[f] = true
+			}
+		}
+	}
+	return out
+}
+
+// TestsKept finds commits of any role but the tester that change or delete a
+// file a tester commit wrote earlier on the branch: the acceptance tests are
+// the tester's, and a wrong one goes back to the tester.
+func TestsKept(cfg config.Config, commits []Commit) []check.Problem {
+	var out []check.Problem
+	tester := map[string]bool{}
+	for _, c := range commits {
+		role := first(c.Trailers["Role"])
+		for _, f := range c.Files {
+			switch {
+			case role == "tester":
+				if cfg.KindOf(f) == config.Code {
+					tester[f] = true
+				}
+			case tester[f]:
+				out = append(out, check.Problem{Rule: "tests-kept", Path: c.Hash[:7], Msg: fmt.Sprintf("%s commit %q changes %s, which the tester wrote; a wrong acceptance test goes back to the tester (move to accepting with a reason)", role, c.Subject, f)})
+			}
+		}
+	}
 	return out
 }
 

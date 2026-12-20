@@ -77,12 +77,15 @@ Because.
 ## Questions
 
 1. Should tax round per line or per total? Proposed: per line.
-   Answer: per line, like the receipt.
+   Answer: "per line, like the receipt"
+2. Who reads it? Answer: "shop owners on phones"
+3. What if the price is negative? Answer: "show an error, never a negative tax"
 
 ## Behaviours
 
 ### B-TAX-04 Tax shows per line
 Example: ` + "`10 + 10%`" + ` shows 11.
+Proven by: a golden test of the line.
 
 ## Challenges
 
@@ -103,10 +106,16 @@ func goodInput() SpecInput {
 			"tester":    "- tester-1: what does a negative price do?\n",
 			"reviewer":  "- reviewer-1: rounding of B-TAX-02 could change.\n",
 		},
-		ByOwnRole:   map[string]bool{"architect": true, "tester": true, "reviewer": true},
-		Challengers: []string{"architect", "tester", "reviewer"},
-		Standing:    map[string]bool{"B-TAX-01": true, "B-TAX-02": true},
-		Cited:       map[string]bool{"B-TAX-02": true},
+		ByOwnRole: map[string]bool{"architect": true, "tester": true, "reviewer": true},
+		Answers: []Answer{
+			{Question: "Round per line?", Words: "per line, like the receipt"},
+			{Question: "Who reads it?", Words: "shop owners on phones"},
+			{Question: "Negative price?", Words: "show an error, never a negative tax", Point: "tester-1"},
+		},
+		MinQuestions: 3,
+		Challengers:  []string{"architect", "tester", "reviewer"},
+		Standing:     map[string]bool{"B-TAX-01": true, "B-TAX-02": true},
+		Cited:        map[string]bool{"B-TAX-02": true},
 	}
 }
 
@@ -126,10 +135,21 @@ func TestEachMissingPieceIsNamed(t *testing.T) {
 	}{
 		{"no questions", func(in *SpecInput) {
 			in.Doc = strings.Replace(in.Doc, "## Questions", "## Notes", 1)
-		}, "no ## Questions section"},
-		{"question with no answer", func(in *SpecInput) {
-			in.Doc = strings.Replace(in.Doc, "Answer:", "Maybe", 1)
-		}, "no line starting `Answer:`"},
+		}, "no ## Questions (or ## Clarifications) section"},
+		{"too few recorded answers", func(in *SpecInput) {
+			in.Answers = in.Answers[:2]
+		}, "2 recorded answers, at least 3 needed"},
+		{"an answer the spec does not quote", func(in *SpecInput) {
+			in.Doc = strings.Replace(in.Doc, "shop owners on phones", "everyone", 1)
+		}, "does not quote the person's answer"},
+		{"an answer the agent wrote, not recorded", func(in *SpecInput) {
+			in.Answers = nil
+			in.MinQuestions = 0
+			in.Challenges["tester"] = "- tester-1 (ask): what does a negative price do?\n"
+		}, "tester-1 asks the person, and the person has not answered it"},
+		{"item with no proof line", func(in *SpecInput) {
+			in.Doc = strings.Replace(in.Doc, "Proven by: a golden test of the line.", "", 1)
+		}, "B-TAX-04: no `Proven by:` line"},
 		{"item with no example", func(in *SpecInput) {
 			in.Doc = strings.Replace(in.Doc, "Example: `10 + 10%` shows 11.", "It shows tax.", 1)
 		}, "B-TAX-04: no example"},
@@ -178,5 +198,30 @@ func TestMustNotBreakMayBeNoneWithAReason(t *testing.T) {
 	in.Doc = strings.Replace(in.Doc, "none: a new page that nothing reads yet", "none", 1)
 	if p := Readiness(in); len(p) == 0 {
 		t.Fatal("a bare none was accepted")
+	}
+}
+
+// spec: B-SPECQ-01
+func TestAPointForThePersonPassesOnceTheyAnswerIt(t *testing.T) {
+	in := goodInput()
+	in.Challenges["tester"] = "- tester-1 (ask): what does a negative price do?\n"
+	if got := Points("tester", in.Challenges["tester"]); !slices.Equal(got, []string{"tester-1"}) {
+		t.Fatalf("points = %v", got)
+	}
+	if p := Readiness(in); len(p) > 0 {
+		t.Fatalf("problems: %v", p)
+	}
+}
+
+// spec: B-SPECQ-01
+func TestASpecToolsClarificationsCountAsTheInterview(t *testing.T) {
+	in := goodInput()
+	in.Doc = strings.Replace(in.Doc, "## Questions\n\n1. Should tax round per line or per total? Proposed: per line.\n   Answer: \"per line, like the receipt\"\n2. Who reads it? Answer: \"shop owners on phones\"\n3. What if the price is negative? Answer: \"show an error, never a negative tax\"\n",
+		"## Clarifications\n\n### Session 2026-12-20\n\n- Q: Round per line or per total? → A: per line, like the receipt\n- Q: Who reads it? → A: shop owners on phones\n- Q: Negative price? → A: show an error, never a negative tax\n", 1)
+	if !strings.Contains(in.Doc, "## Clarifications") {
+		t.Fatal("the fixture did not change")
+	}
+	if p := Readiness(in); len(p) > 0 {
+		t.Fatalf("problems: %v", p)
 	}
 }

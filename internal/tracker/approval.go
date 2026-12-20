@@ -139,3 +139,43 @@ func isCommand(body string) bool {
 	verb, _, _ := strings.Cut(strings.TrimSpace(first), " ")
 	return verb == "/approve" || verb == "/revise"
 }
+
+// AnswerComment reads a comment the person wrote on issue: who and how it
+// was posted, and its text. It is how an answer the person typed on GitHub
+// is recorded in their own words.
+func (g GitHub) AnswerComment(issue int, id int64, person string) (Approval, string, error) {
+	raw, err := g.api("GET", fmt.Sprintf("repos/%s/issues/comments/%d", g.Repo, id), nil,
+		`{url: .html_url, login: .user.login, app: (.performed_via_github_app.slug // ""), body, created_at, issue_url}`)
+	if err != nil {
+		return Approval{}, "", fmt.Errorf("reading comment %d: %w", id, err)
+	}
+	var c approvalComment
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &c); err != nil {
+		return Approval{}, "", fmt.Errorf("comment %d: %w", id, err)
+	}
+	return checkPersonComment(c, issue, person)
+}
+
+func checkPersonComment(c approvalComment, issue int, person string) (Approval, string, error) {
+	on, err := strconv.Atoi(c.IssueURL[strings.LastIndex(c.IssueURL, "/")+1:])
+	switch {
+	case err != nil:
+		return Approval{}, "", fmt.Errorf("comment %s: no issue number in %q", c.URL, c.IssueURL)
+	case on != issue:
+		return Approval{}, "", fmt.Errorf("comment %s is on #%d, not #%d", c.URL, on, issue)
+	case !strings.EqualFold(c.Login, person):
+		return Approval{}, "", fmt.Errorf("comment %s is by @%s; only @%s, the person named in andon.yaml, answers for the person", c.URL, c.Login, person)
+	}
+	body, err := text.Clean("the comment", c.Body, text.MaxWords, false)
+	if err != nil {
+		return Approval{}, "", err
+	}
+	return Approval{URL: c.URL, Login: c.Login, App: c.App, Verb: "answer"}, body, nil
+}
+
+// Comment posts text on the issue as a plain comment, for the person to
+// read: andon's records are separate comments, and this one is not one.
+func (g GitHub) Comment(issue int, body string) error {
+	_, err := g.api("POST", fmt.Sprintf("repos/%s/issues/%d/comments", g.Repo, issue), map[string]string{"body": body}, "")
+	return err
+}

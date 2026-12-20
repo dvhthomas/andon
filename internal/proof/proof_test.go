@@ -82,11 +82,11 @@ func input(runs *fakeRuns) Input {
 		Base: "BASE", Head: "HEAD",
 		Items:    items("B-A-01"),
 		Approved: items("B-A-01"), HaveApproval: true,
-		CitedBy:   map[string][]string{"B-A-01": {"pkg/a_test.go"}},
+		CitedBy:    map[string][]string{"B-A-01": {"pkg/a_test.go"}},
 		FromTester: map[string]bool{"pkg/a_test.go": true},
-		Overlay:   []string{"pkg/a_test.go"},
-		Rules:     []Rule{{Tests: []string{"**/*_test.go"}, Run: "go test {dirs}"}},
-		RunAt:     runs.run,
+		Overlay:    []string{"pkg/a_test.go"},
+		Rules:      []Rule{{Tests: []string{"**/*_test.go"}, Run: "go test {dirs}"}},
+		RunAt:      runs.run,
 	}
 }
 
@@ -113,9 +113,9 @@ func TestAnItemIsNotProvenOtherwise(t *testing.T) {
 		change func(*Input)
 		want   string
 	}{
-		{"passes before", fakeRuns{base: Outcome{}, head: Outcome{}}, nil, "passes without the change"},
+		{"passes before", fakeRuns{base: Outcome{}, head: Outcome{}}, nil, "pass without the change"},
 		{"fails before without naming its test", fakeRuns{base: Outcome{Failed: true, Output: "build failed"}, head: Outcome{}}, nil, "does not name"},
-		{"fails after", fakeRuns{base: Outcome{Failed: true, Output: "a_test.go"}, head: Outcome{Failed: true}}, nil, "fails on the branch"},
+		{"fails after", fakeRuns{base: Outcome{Failed: true, Output: "a_test.go"}, head: Outcome{Failed: true}}, nil, "fail on the branch"},
 		{"no test cites it", fakeRuns{}, func(in *Input) { in.CitedBy = nil }, "no test cites it"},
 		{"only an unrunnable test cites it", fakeRuns{}, func(in *Input) {
 			in.CitedBy = map[string][]string{"B-A-01": {"e2e/a.spec.ts"}}

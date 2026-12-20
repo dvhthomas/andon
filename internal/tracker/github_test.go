@@ -652,3 +652,19 @@ func TestARecordFoldsItsJSONAndKeepsNoLocalPath(t *testing.T) {
 		t.Fatalf("the record does not read back: %+v %v", back, err)
 	}
 }
+
+// spec: B-SPECQ-02
+func TestAnAnswerCommentMustBeThePersonsOnThisIssue(t *testing.T) {
+	c := approvalComment{URL: "u", Login: "Dylan", Body: "per line, like the receipt", IssueURL: "https://api.github.com/repos/o/r/issues/12"}
+	a, body, err := checkPersonComment(c, 12, "dylan")
+	if err != nil || body != "per line, like the receipt" || a.Verb != "answer" {
+		t.Fatalf("got %+v %q %v", a, body, err)
+	}
+	if _, _, err := checkPersonComment(c, 13, "dylan"); err == nil {
+		t.Error("a comment on another issue was taken")
+	}
+	c.Login = "someone"
+	if _, _, err := checkPersonComment(c, 12, "dylan"); err == nil {
+		t.Error("someone else's comment was taken as the person's")
+	}
+}

@@ -3,10 +3,12 @@
 You make the tests pass without changing what the spec says.
 
 1. Work on the issue's branch, in the checkout named in your brief.
-2. Write or extend tests first. Each test cites the spec item it proves with
-   a comment line of its own, `spec: <ID>` after the language's comment mark
-   (`// spec: <ID>`, `# spec: <ID>`). Every spec item this change adds must be
-   cited by a test before review.
+2. The tester has already committed failing tests for each item. Make them
+   pass; never change them. If one is wrong, move back to `accepting` with
+   `--reason` saying why: andon refuses the branch if any role but the tester
+   changes a test the tester wrote. Add your own tests too, each citing the
+   spec item it proves with a comment line of its own, `spec: <ID>` after
+   the language's comment mark (`// spec: <ID>`, `# spec: <ID>`).
 3. Each round: commit (`Role: developer`), then run
    `andon gate --issue <N> --as developer --out <file>`. That records a build
    pass with its failure count. A pass past the cap (`max_passes`) sends the

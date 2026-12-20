@@ -26,6 +26,10 @@ const (
 	CheckBranchRules   = "branch-rules"    // lanes kept, spec items still proven, learned line present
 	CheckIncludesMain  = "includes-main"   // the branch includes the latest main
 	CheckNoOverlap     = "no-overlap"      // no branch waiting to merge changes the same files
+	CheckQuestioned    = "spec-questioned" // the spec was put to the person and the challengers, and says how each item is proven
+	CheckAccepted      = "accepted"        // each item has a tester's test that fails without the change
+	CheckTestsKept     = "tests-kept"      // no other role changed a test the tester wrote
+	CheckProven        = "proven"          // each item's own tests fail before and pass after, and it is as the person approved
 )
 
 // CheckNames are the checks a move may list, with what each does.
@@ -36,6 +40,10 @@ var CheckNames = map[string]string{
 	CheckBranchRules:   "every commit kept to its role's files, spec items proven before are still proven, and the branch has a learned line",
 	CheckIncludesMain:  "the branch includes the latest main",
 	CheckNoOverlap:     "no other branch waiting to merge changes the same files",
+	CheckQuestioned:    "the person answered the pm's questions, each challenger's points are answered, and every item has an example and says how it is proven",
+	CheckAccepted:      "every item is cited by a test the tester wrote, and its own tests fail without the change",
+	CheckTestsKept:     "no role but the tester changed a test the tester wrote",
+	CheckProven:        "each item's own tests fail without the change and pass with it, and the items are the ones the person approved",
 }
 
 // State is one state of a workflow: whose turn it is, and what it means.
@@ -87,6 +95,7 @@ func Default() Workflow {
 			"cited":       {"pm", "the bug is reproduced; the pm must say which spec item it breaks", ""},
 			"approved":    {"architect", "the spec is agreed; the architect can plan", ""},
 			"planning":    {"architect", "the architect is deciding how to build it", ""},
+			"accepting":   {"tester", "the tester writes, from the spec alone, failing tests for each item", ""},
 			"building":    {"developer", "the developer is writing the code and its tests", ""},
 			"verifying":   {"tester", "the tester is checking the result against the spec", ""},
 			"reviewing":   {"reviewer", "the reviewer is reading the whole change", ""},
@@ -98,7 +107,7 @@ func Default() Workflow {
 		Moves: []Edge{
 			// Feature and task: spec first, approved by the person.
 			{From: "proposed", To: "specifying"},
-			{From: "specifying", To: "spec-review", Accepts: ev(FileEv), Checks: []string{CheckSpecIDsUnique}},
+			{From: "specifying", To: "spec-review", Accepts: ev(FileEv), Checks: []string{CheckSpecIDsUnique, CheckQuestioned}},
 			{From: "spec-review", To: "approved"},
 			{From: "spec-review", To: "specifying", Accepts: ev(ReasonEv), Rework: true},
 			// Bug: reproduced with a failing test, then tied to the spec item it breaks.
@@ -108,12 +117,15 @@ func Default() Workflow {
 			{From: "cited", To: NeedsPerson, Accepts: ev(ReasonEv)},
 			// Build.
 			{From: "approved", To: "planning"},
-			{From: "planning", To: "building", Accepts: ev(FileEv, ReasonEv)},
+			{From: "planning", To: "accepting", Accepts: ev(FileEv, ReasonEv)},
+			// The tester's failing tests, from the spec, come before any code.
+			{From: "accepting", To: "building", Accepts: ev(FileEv), Checks: []string{CheckAccepted}},
 			{From: "building", To: "verifying", Accepts: ev(GateEv), Checks: []string{CheckBuildFinished, CheckRed}},
-			{From: "verifying", To: "reviewing", Accepts: ev(FileEv)},
-			{From: "reviewing", To: "merge-ready", Accepts: ev(GateEv), Checks: []string{CheckRed, CheckBranchRules, CheckIncludesMain, CheckNoOverlap}},
+			{From: "verifying", To: "reviewing", Accepts: ev(FileEv), Checks: []string{CheckTestsKept}},
+			{From: "reviewing", To: "merge-ready", Accepts: ev(GateEv), Checks: []string{CheckRed, CheckBranchRules, CheckIncludesMain, CheckNoOverlap, CheckTestsKept, CheckProven}},
 			{From: "merge-ready", To: Done},
 			// Rework: back with the failing output, or the reason.
+			{From: "building", To: "accepting", Accepts: ev(ReasonEv), Rework: true},
 			{From: "verifying", To: "building", Accepts: ev(FileEv), Rework: true},
 			{From: "reviewing", To: "building", Accepts: ev(FileEv), Rework: true},
 			{From: "verifying", To: "specifying", Accepts: ev(ReasonEv), Rework: true},

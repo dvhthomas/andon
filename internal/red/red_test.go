@@ -164,3 +164,23 @@ func TestATestFileTheBranchDeletesIsGoneOnTheBase(t *testing.T) {
 		t.Fatalf("the deleted test ran on the base:\n%s", r.Output)
 	}
 }
+
+// spec: B-PROOF-01
+func TestRunAtRunsOnARevisionWithItsRootNamed(t *testing.T) {
+	dir, base := repo(t, "package lab\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\tt.Fatal(\"wrong\")\n\t}\n}\n")
+	head := git(t, dir, "rev-parse", "HEAD")
+	r, err := RunAt(dir, head, nil, []string{`test -f "$ANDON_ROOT/add.go" && grep -q 'a + b' "$ANDON_ROOT/add.go"`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Failed {
+		t.Fatalf("head run failed:\n%s", r.Output)
+	}
+	r, err = RunAt(dir, base, nil, []string{`grep -q 'a + b' "$ANDON_ROOT/add.go"`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Failed {
+		t.Fatal("the base has the fix")
+	}
+}

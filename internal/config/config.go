@@ -22,6 +22,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/dvhthomas/andon/internal/glob"
+	"github.com/dvhthomas/andon/internal/proof"
 	"github.com/dvhthomas/andon/internal/tracker"
 )
 
@@ -94,6 +95,31 @@ type Config struct {
 	// Approvals are the person states where the person approves. Absent:
 	// the workflow's own (the built-in one: spec-review alone).
 	Approvals *[]string `yaml:"approvals,omitempty"`
+	// Prove says how to run one spec item's tests on their own, by test
+	// file pattern, for the per-item proof.
+	Prove []proof.Rule `yaml:"prove,omitempty"`
+	// Challengers are the roles that challenge each spec before the person
+	// sees it. Absent: architect, tester and reviewer.
+	Challengers []string `yaml:"challengers,omitempty"`
+	// MinQuestions is how many recorded answers from the person a spec needs
+	// before review. Absent: 3.
+	MinQuestions *int `yaml:"min_questions,omitempty"`
+}
+
+// ChallengerRoles are the roles that challenge each spec.
+func (c Config) ChallengerRoles() []string {
+	if c.Challengers == nil {
+		return []string{"architect", "tester", "reviewer"}
+	}
+	return c.Challengers
+}
+
+// Questions is how many recorded answers a spec needs before review.
+func (c Config) Questions() int {
+	if c.MinQuestions == nil {
+		return 3
+	}
+	return *c.MinQuestions
 }
 
 // Lane is what a role may write.
@@ -240,6 +266,22 @@ func (c Config) Validate() error {
 		return fmt.Errorf("%s: name is required", FileName)
 	case len(c.Gate) == 0:
 		return fmt.Errorf("%s: gate needs at least one command", FileName)
+	}
+	for i, r := range c.Prove {
+		switch {
+		case len(r.Tests) == 0:
+			return fmt.Errorf("%s: prove rule %d names no test files under tests", FileName, i+1)
+		case !strings.Contains(r.Run, "{files}") && !strings.Contains(r.Run, "{dirs}"):
+			return fmt.Errorf("%s: prove rule %d runs %q, which does not name {files} or {dirs}, so it would run every test instead of one item's", FileName, i+1, r.Run)
+		}
+	}
+	for _, role := range c.Challengers {
+		if !slices.Contains(c.RoleNames(), role) {
+			return fmt.Errorf("%s: challengers names %q, which is not one of the roles %v", FileName, role, c.RoleNames())
+		}
+	}
+	if c.MinQuestions != nil && *c.MinQuestions < 0 {
+		return fmt.Errorf("%s: min_questions cannot be negative", FileName)
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Roles)) { // sorted, so the same problem is named every run
 		r := c.Roles[name]

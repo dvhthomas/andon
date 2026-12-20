@@ -1599,6 +1599,10 @@ func moveStep(s tracker.Backend, id int, to, as string, p tracker.Proof, w track
 	if err := branchChecks(current, checks); err != nil {
 		return tracker.Issue{}, err
 	}
+	proofEvent, proofMD, err := evidenceChecks(current, checks, p, w)
+	if err != nil {
+		return tracker.Issue{}, err
+	}
 	var redEvent *tracker.Event
 	if slices.Contains(checks, tracker.CheckRed) {
 		cfg, err := load()
@@ -1617,6 +1621,9 @@ func moveStep(s tracker.Backend, id int, to, as string, p tracker.Proof, w track
 		if redEvent != nil {
 			is.History = append(is.History, *redEvent)
 		}
+		if proofEvent != nil {
+			is.History = append(is.History, *proofEvent)
+		}
 		next, n, err := tracker.Move(is, w, to, as, p, time.Now().UTC())
 		note = n
 		if err == nil && next.Branch == "" && to == w.BuildState && cur != "" && cur != "HEAD" {
@@ -1632,8 +1639,42 @@ func moveStep(s tracker.Backend, id int, to, as string, p tracker.Proof, w track
 	if note != "" {
 		fmt.Println(note)
 	}
+	postProof(s, id, proofMD)
 	printIssue(is, false)
 	return is, nil
+}
+
+// evidenceChecks runs the checks that make "done" checkable: the spec was
+// questioned (spec-questioned), the tester's tests are kept (tests-kept),
+// and each item is proven before the code (accepted) or before and after
+// (proven). A proof run returns the event that records it and its table.
+func evidenceChecks(is tracker.Issue, checks []string, p tracker.Proof, w tracker.Workflow) (*tracker.Event, string, error) {
+	wants := func(c string) bool { return slices.Contains(checks, c) }
+	if !wants(tracker.CheckQuestioned) && !wants(tracker.CheckTestsKept) && !wants(tracker.CheckAccepted) && !wants(tracker.CheckProven) {
+		return nil, "", nil
+	}
+	cfg, err := load()
+	if err != nil {
+		return nil, "", err
+	}
+	if wants(tracker.CheckQuestioned) {
+		if err := questioned(cfg, is, p); err != nil {
+			return nil, "", err
+		}
+	}
+	if wants(tracker.CheckTestsKept) {
+		if err := testsKept(cfg); err != nil {
+			return nil, "", err
+		}
+	}
+	if !wants(tracker.CheckAccepted) && !wants(tracker.CheckProven) {
+		return nil, "", nil
+	}
+	e, md, err := proveIssue(cfg, is, w, wants(tracker.CheckProven))
+	if err != nil {
+		return nil, "", err
+	}
+	return &e, md, nil
 }
 
 // chainAllowed checks, without changing anything, that the issue can make

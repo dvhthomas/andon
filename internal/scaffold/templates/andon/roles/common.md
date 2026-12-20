@@ -18,6 +18,12 @@ Commits: every commit message ends with a `Role: <your role>` trailer. The
 commit hook refuses files outside your role's lane; that is a signal to hand
 the work to the right role, not to change the hook.
 
+Fresh eyes: the tester, the reviewer and every challenger judge the work
+from the spec and the diff, not from the conversation that made it. If your
+harness can start a separate agent (a subagent, a new session), play these
+roles there, giving it only the brief. andon cannot see who did the
+checking; it checks what was written, and in what order.
+
 You may not make a move that belongs to the person (spec approval, merge, or
 anything in `needs-person`). When the issue reaches one, stop and report.
 
