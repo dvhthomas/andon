@@ -534,8 +534,11 @@ specifying → spec-review is refused unless:
 
 - the person answered at least `min_questions` (andon.yaml; default 3)
   questions, each recorded on the issue by `andon issue answer`
-  (B-SPECQ-02), and the spec file's `## Questions` section quotes every
-  recorded answer, so an answer the agent wrote itself does not count;
+  (B-SPECQ-02), and the spec file's `## Questions` section (or
+  `## Clarifications`, where a spec tool such as spec-kit's
+  `/speckit.clarify` writes them) quotes every recorded answer, so an answer
+  the agent wrote itself does not count. andon checks the result, not the
+  tool that asked;
 - every item in the spec file has a line starting `Example:` (or a fenced
   block) with the exact input and the exact result or error, and a line
   starting `Proven by:` naming the evidence that will show it is met (a
