@@ -530,25 +530,42 @@ It also refuses an edit to git's own files under `.git/`.
 checkout prints the commit it was built from. The guide names the version that printed it.
 
 ### B-SPECQ-01 A spec reaches the person only after it was questioned
-specifying → spec-review is refused unless the spec file it hands over:
+specifying → spec-review is refused unless:
 
-- has a `## Questions` section holding at least one question put to the
-  person with their answer on a line starting `Answer:`;
-- gives every item it adds an example, a fenced block or a line starting
-  `Example:`, with the exact input and the exact result or error;
-- answers every point the challengers raised: each challenger role (by
-  default architect, tester and reviewer; andon.yaml's `challengers`
-  changes the list) has committed `specs/<NNN>-<slug>/challenges/<role>.md`
-  in a commit of its own role, holding one or more points written
-  `- <role>-<n>: <point>`, and every point's name appears in the spec file;
-- names under `## Must not break` the standing spec items the change could
+- the person answered at least `min_questions` (andon.yaml; default 3)
+  questions, each recorded on the issue by `andon issue answer`
+  (B-SPECQ-02), and the spec file's `## Questions` section quotes every
+  recorded answer, so an answer the agent wrote itself does not count;
+- every item in the spec file has a line starting `Example:` (or a fenced
+  block) with the exact input and the exact result or error, and a line
+  starting `Proven by:` naming the evidence that will show it is met (a
+  unit test, an end-to-end test at a named width, a golden output);
+- each challenger role (by default architect, tester and reviewer;
+  andon.yaml's `challengers` changes the list) has committed
+  `specs/<NNN>-<slug>/challenges/<role>.md` in a commit of its own role,
+  holding one or more points written `- <role>-<n>: <point>`; every point's
+  name appears in the spec file; and every point written
+  `- <role>-<n> (ask): <point>` has an answer the person gave to it;
+- `## Must not break` lists the standing spec items the change could
   regress, each an ID the standing spec has and a test cites, or says
-  `none` with a reason.
+  `none: <reason of three or more words>`.
 
 Each failing rule is named, so the pm knows what to add.
 
 Example: a spec with no `## Questions` section is refused with
-`spec: no ## Questions section: interview the person and record each answer`.
+`spec: no ## Questions section: interview the person and quote each answer`.
+Proven by: unit tests of the readiness rules and a command test of the move.
+
+### B-SPECQ-02 The person's answers are recorded, not retold
+`andon issue answer N --question "<question>" [--point <role>-<n>]` records
+the person's answer on the issue, from their words relayed with `--said -`
+(only with `person_confirm: agent`) or from their comment on a GitHub issue
+with `--comment <URL>` (only by `person_github`). The record holds the
+question, the words, how they came, and the point it answers.
+
+Example: `andon issue answer 12 --question "Round per line?" --said -` with
+`per line, like the receipt` on standard input records that answer.
+Proven by: a command test on a local tracker.
 
 ### B-ACCEPT-01 Acceptance tests come from the tester, before the code
 After planning the issue goes to `accepting`, the tester's turn. The tester
