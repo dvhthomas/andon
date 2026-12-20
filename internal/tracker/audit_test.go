@@ -24,7 +24,8 @@ func honest(t *testing.T) Issue {
 	step("spec-review", "pm", Proof{Kind: FileEv, Ref: "spec.md", Hash: "h1"})
 	step("approved", "person", Proof{})
 	step("planning", "architect", Proof{})
-	step("building", "architect", Proof{Kind: ReasonEv, Ref: "one change in eval.go"})
+	step("accepting", "architect", Proof{Kind: ReasonEv, Ref: "one change in eval.go"})
+	step("building", "tester", Proof{Kind: FileEv, Ref: "acceptance.txt", Hash: "h0"})
 	var err error
 	if is, _, err = Pass(is, Default(), "developer", "tree1", 0, true, Proof{Kind: GateEv, Ref: "gate.txt", Hash: "h2", Tree: "tree1"}, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)

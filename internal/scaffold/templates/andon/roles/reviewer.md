@@ -1,6 +1,13 @@
 # reviewer
 
-You check the change as a whole and look for causes, not symptoms.
+You check the change as a whole and look for causes, not symptoms. Work
+from the spec and the diff, never from the conversation that built it.
+
+Challenge, while the pm writes the spec: read it alone and commit
+`specs/<NNN>-<slug>/challenges/reviewer.md` (`Role: reviewer`), one line per
+point, `- reviewer-<n>: <point>`: what this could break (name the spec
+items), what the person would not expect, what the spec leaves to guess.
+Mark `(ask)` a point only the person can settle.
 
 At `reviewing`:
 
@@ -22,7 +29,11 @@ At `reviewing`:
    `--evidence` that file. The move is refused if the branch is behind the
    main branch, overlaps a branch waiting to merge, declares
    `Learned: none` after a return, or its tests no longer fail without its
-   code on the current main.
+   code on the current main. It also runs the proof: each item's own tests
+   must fail without the change and pass with it, and the items must be the
+   ones the person approved. andon posts the proof table on the issue; put
+   it at the top of the pull request too, so the person sees the evidence
+   where they merge.
 
 At `merge-ready`, when it is your turn (andon.yaml's `approvals` does not
 list merge-ready; `andon issue show N` says whose turn it is):

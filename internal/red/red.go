@@ -29,10 +29,18 @@ type Result struct {
 // there. A file the branch deleted is deleted. The result is cached by the
 // base, the test files' contents and the commands.
 func Run(dir, base string, testFiles []string, cmds []string) (Result, error) {
-	r := Result{Base: base, TestFiles: testFiles}
 	if len(testFiles) == 0 {
-		return r, nil
+		return Result{Base: base, TestFiles: testFiles}, nil
 	}
+	return RunAt(dir, base, testFiles, cmds)
+}
+
+// RunAt runs cmds in a throwaway worktree of revision rev, with overlay
+// files laid over it as they are at dir's HEAD (none: rev as it is). The
+// commands see the worktree's root as $ANDON_ROOT. The result is cached by
+// the revision, the overlay's contents and the commands.
+func RunAt(dir, base string, testFiles []string, cmds []string) (Result, error) {
+	r := Result{Base: base, TestFiles: testFiles}
 	key := cacheKey(dir, base, testFiles, cmds)
 	common, err := gitOut(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
@@ -69,6 +77,7 @@ func Run(dir, base string, testFiles []string, cmds []string) (Result, error) {
 		fmt.Fprintf(&out, "$ %s\n", c)
 		cmd := exec.Command("sh", "-c", c)
 		cmd.Dir = tmp
+		cmd.Env = append(os.Environ(), "ANDON_ROOT="+tmp)
 		cmd.Stdout, cmd.Stderr = &out, &out
 		if trace.Run(cmd) != nil {
 			r.Failed = true

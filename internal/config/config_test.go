@@ -190,3 +190,38 @@ func TestAndonYAMLChoosesThePersonsApprovals(t *testing.T) {
 		t.Fatalf("an approval of an agent's state was accepted: %v", err)
 	}
 }
+
+// spec: B-PROOF-01
+func TestProveRulesAreReadAndChecked(t *testing.T) {
+	c, err := Parse([]byte("name: x\ngate: [\"true\"]\nprove:\n  - tests: [\"**/*_test.go\"]\n    run: \"go test {dirs}\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Prove) != 1 || c.Prove[0].Run != "go test {dirs}" {
+		t.Fatalf("prove = %+v", c.Prove)
+	}
+	if _, err := Parse([]byte("name: x\ngate: [\"true\"]\nprove:\n  - tests: [\"**/*_test.go\"]\n    run: \"go test ./...\"\n")); err == nil {
+		t.Fatal("a prove rule that runs every test, not the item's, was accepted")
+	}
+}
+
+// spec: B-SPECQ-01
+func TestChallengersAndQuestionsHaveDefaults(t *testing.T) {
+	c, err := Parse([]byte("name: x\ngate: [\"true\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ChallengerRoles(); strings.Join(got, ",") != "architect,tester,reviewer" || c.Questions() != 3 {
+		t.Fatalf("challengers %v, questions %d", got, c.Questions())
+	}
+	c, err = Parse([]byte("name: x\ngate: [\"true\"]\nchallengers: [tester]\nmin_questions: 1\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ChallengerRoles(); strings.Join(got, ",") != "tester" || c.Questions() != 1 {
+		t.Fatalf("challengers %v, questions %d", got, c.Questions())
+	}
+	if _, err := Parse([]byte("name: x\ngate: [\"true\"]\nchallengers: [nobody]\n")); err == nil {
+		t.Fatal("an unknown challenger role was accepted")
+	}
+}

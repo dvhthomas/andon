@@ -102,7 +102,8 @@ func TestAnIssueIsAuditedAgainstItsOwnWorkflow(t *testing.T) {
 		}
 	}
 	is.History = append(is.History,
-		Event{From: "planning", To: "building", Actor: "architect", Evidence: "plan", EvidenceHash: "p", At: now},
+		Event{From: "planning", To: "accepting", Actor: "architect", Evidence: "plan", EvidenceHash: "p", At: now},
+		Event{From: "accepting", To: "building", Actor: "tester", Evidence: "acceptance", EvidenceHash: "a", At: now},
 		Event{From: "building", To: "verifying", Actor: "developer", Evidence: "gate", EvidenceHash: "g", At: now},
 		Event{From: "verifying", To: "design-review", Actor: "tester", Evidence: "t", EvidenceHash: "t", At: now},
 		Event{From: "design-review", To: "reviewing", Actor: "designer", Evidence: "d", EvidenceHash: "d", At: now},

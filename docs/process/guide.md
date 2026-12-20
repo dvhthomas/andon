@@ -293,12 +293,23 @@ around a refusal. These are the checks that refuse moves most often:
   rules, or evidence that has gone missing, stops all agent moves until the
   person pulls the issue aside.
 - **Entering spec review:** a spec ID must not already be in use on another
-  open branch.
+  open branch, and the spec must have been questioned: the person's
+  recorded answers (`andon issue answer`) quoted in its `## Questions` or
+  `## Clarifications`, an `Example:` and a `Proven by:` line per item, each
+  challenger's points answered, and a `## Must not break` list. Any tool may
+  do the asking and the challenging; andon checks what they left.
+- **Leaving accepting:** every item is cited by a test the tester wrote, and
+  its own tests fail before any code exists.
+- **Leaving verifying, and at merge-ready:** no role but the tester changed
+  a test the tester wrote.
 - **Entering merge-ready:** every commit kept to its lane, spec items proven
   before are still proven, the learned line is there, the branch includes the
   latest `main`, and no other open issue's branch changes the same files. If
   the branch is only out of date with `main`, run `andon rebase`; if git
-  needs a decision to combine them, the work goes back to building.
+  needs a decision to combine them, the work goes back to building. Then
+  the proof (`andon proof --issue N` runs it on its own): each item's own
+  tests fail without the change and pass with it, and the items are the
+  ones the person approved. Its table is recorded and posted on the issue.
 
 ### How to commit
 
@@ -543,6 +554,8 @@ and say which ones apply.
   repo's own checks.
 - **The red check**, when an issue leaves building and when it enters
   merge-ready.
+- **The proof**, per spec item, when an issue leaves accepting (before only)
+  and when it enters merge-ready (before and after).
 - **`andon audit`**, before every agent move (for that issue), and as part
   of `andon verify`, which git runs before every push.
 

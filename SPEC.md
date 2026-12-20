@@ -84,7 +84,7 @@ reviewing → merge-ready need a gate pass for the repo's current tree; a plain
 file does not count.
 
 ### B-GRAPH-04 A small change is planned in one sentence
-planning → building accepts a plan file, or a reason stating what changes and
+planning → accepting accepts a plan file, or a reason stating what changes and
 what it touches.
 
 ### B-GRAPH-05 Building ends on a recorded clean pass
@@ -528,6 +528,110 @@ It also refuses an edit to git's own files under `.git/`.
 (v1.2.3), the same whether the binary came from a release or from
 `go install ...@v1.2.3`; a release also names its commit. A build from a
 checkout prints the commit it was built from. The guide names the version that printed it.
+
+### B-SPECQ-01 A spec reaches the person only after it was questioned
+specifying → spec-review is refused unless:
+
+- the person answered at least `min_questions` (andon.yaml; default 3)
+  questions, each recorded on the issue by `andon issue answer`
+  (B-SPECQ-02), and the spec file's `## Questions` section (or
+  `## Clarifications`, where a spec tool such as spec-kit's
+  `/speckit.clarify` writes them) quotes every recorded answer, so an answer
+  the agent wrote itself does not count. andon checks the result, not the
+  tool that asked;
+- every item in the spec file has a line starting `Example:` (or a fenced
+  block) with the exact input and the exact result or error, and a line
+  starting `Proven by:` naming the evidence that will show it is met (a
+  unit test, an end-to-end test at a named width, a golden output);
+- each challenger role (by default architect, tester and reviewer;
+  andon.yaml's `challengers` changes the list) has committed
+  `specs/<NNN>-<slug>/challenges/<role>.md` in a commit of its own role,
+  holding one or more points written `- <role>-<n>: <point>`; every point's
+  name appears in the spec file; and every point written
+  `- <role>-<n> (ask): <point>` has an answer the person gave to it;
+- `## Must not break` lists the standing spec items the change could
+  regress, each an ID the standing spec has and a test cites, or says
+  `none: <reason of three or more words>`.
+
+Each failing rule is named, so the pm knows what to add.
+
+Example: a spec with no `## Questions` section is refused with
+`spec: no ## Questions section: interview the person and quote each answer`.
+Proven by: unit tests of the readiness rules and a command test of the move.
+
+### B-SPECQ-02 The person's answers are recorded, not retold
+`andon issue answer N --question "<question>" [--point <role>-<n>]` records
+the person's answer on the issue, from their words relayed with `--said -`
+(only with `person_confirm: agent`) or from their comment on a GitHub issue
+with `--comment <URL>` (only by `person_github`). The record holds the
+question, the words, how they came, and the point it answers.
+
+Example: `andon issue answer 12 --question "Round per line?" --said -` with
+`per line, like the receipt` on standard input records that answer.
+Proven by: a command test on a local tracker.
+
+### B-SPECQ-03 The person reads the spec where they approve it
+When a move into an approval state (andon.yaml's `approvals`) hands over a
+file, and the tracker keeps issues on GitHub, andon posts that file's text
+on the issue in the same step, with the branch it is on and how to answer
+(`/approve`, or `/revise` and a reason). The person can then approve from
+the issue alone, without a copy that exists only in an agent's checkout.
+A file over 60,000 characters is cut there, and the comment says so.
+
+Example: specifying → spec-review with `--evidence specs/012-tax/spec.md`
+posts a comment that starts `### Spec for review` and holds the spec's text.
+Proven by: a command test with a tracker that records comments.
+
+### B-ACCEPT-01 Acceptance tests come from the tester, before the code
+After planning the issue goes to `accepting`, the tester's turn. The tester
+writes, from the spec alone, tests that cite each of the issue's items and
+commits them (`Role: tester`). accepting → building is refused unless every
+item is cited by a test a tester commit wrote, and each item's own tests fail
+on the branch as it is (B-PROOF-01, before only). building → accepting
+(the developer, with a reason) sends back a test that is wrong.
+
+Example: an item cited only by a test the developer committed is refused
+with `B-X-01: no test from a tester commit cites it`.
+
+### B-ACCEPT-02 The developer keeps the tester's tests
+verifying → reviewing and reviewing → merge-ready are refused when a commit
+of any role but the tester changes or deletes a file a tester commit wrote
+earlier on the branch. The refusal names the commit and the file.
+
+### B-PROOF-01 Each spec item is proven by its own tests, before and after
+The issue's items are the standing spec items the branch adds or changes,
+the item a bug was cited to, and the items of the spec the person approved.
+For each, andon runs only the tests that cite it, with the commands
+andon.yaml's `prove` gives for those files (`{files}` is the files, each as
+`"$ANDON_ROOT/<path>"`; `{dirs}` is their folders as `./<dir>`), twice: on
+the branch's starting point with the branch's tests laid over it, where they
+must fail and the output must name one of the item's test files, and on the
+branch's last commit, where they must pass. A citing file no `prove` rule
+matches does not count. reviewing → merge-ready (check `proven`) is refused
+unless every item holds.
+
+Example: an item cited by an end-to-end test that the gate never runs is
+proven only if a `prove` rule runs that file, and fails before, passes after.
+
+### B-PROOF-02 The proof is of what the person approved
+The approved items are those in the file the person was looking at when they
+approved: the evidence of the last move into the approval state before their
+last approval. An issue item whose text (whitespace aside) differs from the
+approved one, an item added after approval, and an approved item the branch
+does not have each fail the proof, until the person approves the spec again.
+
+### B-PROOF-03 The proof is shown where the person looks
+Every proof run is stored as evidence and recorded on the issue, with a note
+`proof: <n> of <m> items proven at <tree>`. Its table (item, tests, as
+approved, before, after) is printed, and on a GitHub tracker posted as a
+comment on the issue. `andon proof` runs it for the branch without moving
+anything, and `andon proof --issue N` adds the approval column.
+
+### B-ESCAPE-01 Rework of fresh code is counted
+`andon escapes` lists each change to the main branch, in `--since` (default
+14 days), that rewrites lines another change put on main less than
+`--window` (default 48h) before it, with both changes and the files, and
+the share of changes that did so.
 
 ## Invariants
 

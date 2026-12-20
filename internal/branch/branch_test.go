@@ -35,13 +35,12 @@ func msgs(cfg config.Config, cs []Commit, head []string) []string {
 // The normal shape of a feature: PM edits the spec, developer writes code
 // and tests, the change names the note it added.
 func good() ([]Commit, []string) {
-	return []Commit{
+	commits := []Commit{
 		commit("a", "pm", nil, "SPEC.md"),
 		commit("b", "developer", nil, "main.go", "main_test.go"),
 		commit("c", "developer", map[string][]string{"Learned": {"docs/knowledge/x.md"}}, "docs/knowledge/x.md"),
-	}, []string{
-		"SPEC.md", "main.go", "main_test.go", "docs/knowledge/x.md",
 	}
+	return commits, []string{"SPEC.md", "main.go", "main_test.go", "docs/knowledge/x.md"}
 }
 
 // spec: B-BRANCH-01

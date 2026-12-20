@@ -40,7 +40,8 @@ func building(t *testing.T) Issue {
 	is = mustMove(t, is, "spec-review", "pm", file("spec"))
 	is = mustMove(t, is, "approved", "person", Proof{})
 	is = mustMove(t, is, "planning", "architect", Proof{})
-	return mustMove(t, is, "building", "architect", file("plan"))
+	is = mustMove(t, is, "accepting", "architect", file("plan"))
+	return mustMove(t, is, "building", "tester", file("acceptance"))
 }
 
 // green records a clean pass on tree and moves to verifying with its gate.
@@ -56,8 +57,8 @@ func TestAFeatureReachesDoneOnEvidence(t *testing.T) {
 	is = mustMove(t, is, "reviewing", "tester", file("report"))
 	is = mustMove(t, is, "merge-ready", "reviewer", gate("t1"))
 	is = mustMove(t, is, "done", "person", Proof{})
-	if len(is.History) != 10 {
-		t.Errorf("history has %d events, want 10", len(is.History))
+	if len(is.History) != 11 {
+		t.Errorf("history has %d events, want 11", len(is.History))
 	}
 }
 
@@ -97,10 +98,10 @@ func TestReworkWithoutEvidenceIsRefused(t *testing.T) {
 // spec: B-GRAPH-04
 func TestASmallChangeIsPlannedInOneSentence(t *testing.T) {
 	is := Issue{ID: 1, State: "planning"}
-	if _, _, err := Move(is, Default(), "building", "architect", Proof{}, now); err == nil {
+	if _, _, err := Move(is, Default(), "accepting", "architect", Proof{}, now); err == nil {
 		t.Fatal("planning ended with no plan at all")
 	}
-	mustMove(t, is, "building", "architect", reason("one line in eval.go, nothing else touched"))
+	mustMove(t, is, "accepting", "architect", reason("one line in eval.go, nothing else touched"))
 }
 
 // spec: I-LOOP-01

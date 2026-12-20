@@ -193,6 +193,29 @@ func commands() []command {
 			Run:      func([]string) error { return cmdCheck() },
 		},
 		{
+			Name: "proof", Group: groupChecks,
+			Synopsis: "[--issue N]",
+			Summary:  "prove each spec item this branch adds: fails before, passes after",
+			About: "For each standing spec item the branch adds or changes, runs only the tests that cite it, with the commands andon.yaml's prove gives for those files, twice: where the branch left main with the branch's tests laid over it (they must fail, naming one of the item's test files) and at the branch's last commit (they must pass). Prints a table of item, tests, before and after, then each item's text and output, and exits non-zero unless every item is proven.\n\n" +
+				"With --issue it also adds the item a bug was cited to, and compares the items with the spec the person approved: an item changed or added since, or one approved and missing, is not proven. The move to merge-ready runs the same proof (check proven), records it and posts the table on the issue. It changes nothing.",
+			Flags: func(fs *flag.FlagSet) { (&proofOpts{}).define(fs) },
+			Env:   []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
+			Examples: []example{
+				{"andon proof", "the table for this branch"},
+				{"andon proof --issue 12", "the same, checked against the spec the person approved for #12"},
+			},
+			Run: cmdProof,
+		},
+		{
+			Name: "escapes", Group: groupChecks,
+			Synopsis: "[--since PERIOD] [--window DURATION]",
+			Summary:  "count changes that rewrote code merged shortly before them",
+			About:    "Looks at each change on the main branch in the period and blames the lines it removed or rewrote. A change that rewrote lines another change merged less than --window before it is listed, with both changes and the files: most often a fix for work that was not done when it merged. Prints the share of changes that did so. It reads git only and changes nothing; run it over time to see whether quality is holding.",
+			Flags:    func(fs *flag.FlagSet) { (&escapesOpts{}).define(fs) },
+			Examples: []example{{"andon escapes", "the last 14 days, with a 48 hour window"}, {"andon escapes --since 30d --window 72h", "a longer look"}},
+			Run:      cmdEscapes,
+		},
+		{
 			Name: "spec", Group: groupChecks,
 			Summary:  "which spec items are proven, and by which tests",
 			About:    "Lists every item in the standing spec (SPEC.md by default) as proven, with the test files that cite it in a `spec: <ID>` comment, or UNPROVEN. Reads the files in the working tree, including ones not yet committed. It reports; it does not fail on unproven items.",
@@ -336,6 +359,21 @@ func commands() []command {
 				{"andon issue move 9 approved --as person --comment 2468013579", "the person commented /approve on the GitHub issue (andon.yaml names person_github)"},
 			},
 			Run: withStore(issueMove),
+		},
+		{
+			Name: "issue answer", Group: groupIssues,
+			Synopsis: "N --question TEXT [--point POINT] [--said WORDS | --comment COMMENT]",
+			Summary:  "record the person's answer to a question about the spec",
+			About: "Records, on issue N, the person's answer to one question the pm asked while writing the spec: the question, their own words, how they came, and the challenger point it settles if any. The spec cannot go to the person for review until it quotes enough recorded answers (andon.yaml's min_questions, 3 by default) and every point a challenger marked (ask) has one.\n\n" +
+				"The words come from the person: relayed from your conversation with --said (needs person_confirm: agent), or read from their comment on the GitHub issue with --comment (needs person_github). Ask one question at a time, propose an answer they can accept or correct, and record only what they said.",
+			Args:  []argDoc{{"N", "The issue's number, e.g. 12. A leading # is accepted, so #12 works too."}},
+			Flags: func(fs *flag.FlagSet) { (&answerOpts{}).define(fs) },
+			Env:   []string{"ANDON_TRACKER", "ANDON_EVIDENCE"},
+			Examples: []example{
+				{"andon issue answer 12 --question \"Round per line or per total?\" --said \"per line, like the receipt\"", "the person's answer from your chat, in their words"},
+				{"andon issue answer 12 --question \"What does a negative price do?\" --point tester-1 --comment 2468013579", "their comment on the issue answers a point the tester raised"},
+			},
+			Run: withStore(issueAnswer),
 		},
 		{
 			Name: "issue brief", Group: groupIssues,
