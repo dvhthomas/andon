@@ -1640,6 +1640,7 @@ func moveStep(s tracker.Backend, id int, to, as string, p tracker.Proof, w track
 		fmt.Println(note)
 	}
 	postProof(s, id, proofMD)
+	postForApproval(s, id, to, cur, p, w)
 	printIssue(is, false)
 	return is, nil
 }

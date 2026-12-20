@@ -457,3 +457,44 @@ func parseSince(v string, now time.Time) (time.Time, error) {
 	}
 	return time.Time{}, fmt.Errorf("--since %q: give days (14d), a duration (72h) or a date (2026-12-01)", v)
 }
+
+// maxPostedSpec is the most of a spec andon posts on an issue; GitHub
+// refuses a comment much past 65,536 characters.
+const maxPostedSpec = 60000
+
+// postForApproval posts the file a move into an approval state hands over
+// on the issue, so the person reads what they approve where they approve it
+// (B-SPECQ-03). Best effort: the move is already recorded.
+func postForApproval(s tracker.Backend, id int, to, branch string, p tracker.Proof, w tracker.Workflow) {
+	c, ok := s.(issueCommenter)
+	if !ok || p.Kind != tracker.FileEv || !slices.Contains(w.Approvals, to) {
+		return
+	}
+	data, err := os.ReadFile(p.Ref)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "the move is recorded, but reading %s to post it on #%d failed: %v\n", p.Ref, id, err)
+		return
+	}
+	if err := c.Comment(id, reviewComment(p.Ref, branch, string(data))); err != nil {
+		fmt.Fprintf(os.Stderr, "the move is recorded, but posting %s on #%d failed: %v\n", p.Ref, id, err)
+	}
+}
+
+// reviewComment is the comment that puts a spec in front of the person.
+func reviewComment(file, branch, text string) string {
+	var b strings.Builder
+	b.WriteString("### Spec for review\n\n")
+	fmt.Fprintf(&b, "`%s`", file)
+	if branch != "" && branch != "HEAD" {
+		fmt.Fprintf(&b, " on branch `%s`", branch)
+	}
+	b.WriteString(". Comment `/approve` to approve it, or `/revise <what to change>` to send it back.\n\n")
+	if len(text) > maxPostedSpec {
+		text = text[:maxPostedSpec]
+		fmt.Fprintf(&b, "_The spec is cut at %d characters here; read the rest on the branch._\n\n", maxPostedSpec)
+	}
+	b.WriteString("<details open><summary>Spec</summary>\n\n")
+	b.WriteString(text)
+	b.WriteString("\n\n</details>\n")
+	return b.String()
+}
