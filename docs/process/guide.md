@@ -310,6 +310,10 @@ around a refusal. These are the checks that refuse moves most often:
   the proof (`andon proof --issue N` runs it on its own): each item's own
   tests fail without the change and pass with it, and the items are the
   ones the person approved. Its table is recorded and posted on the issue.
+  Last, the pull request (pr-green): with a GitHub tracker, the branch's open
+  pull request must be at the commit checked out, and every check on it must
+  have passed. Push and wait for CI; a red or unfinished run is refused, with
+  the failing checks named.
 
 ### How to commit
 
@@ -423,6 +427,23 @@ The commit hook does not hold the merged files to the merging role's lane:
 each was checked when it was committed. Then the merger records it:
 `andon issue move 12 done --as reviewer` (or `--as person`). Andon does not
 check that the branch was merged before this move.
+
+### Pull requests without an issue
+
+Not every change starts as an andon issue, but every change to code should
+come with a test that fails without it. `andon fails-first` checks that on
+any pull request, so CI can require it:
+
+```text
+PR_BODY="$BODY" andon fails-first --base origin/main --code 'internal/**' --code 'cmd/**'
+```
+
+It finds the changed code (the `--code` globs) and the changed tests
+(andon.yaml's `prove:` rules, or `--prove 'glob=command'` in a repo with no
+andon.yaml). Code with no test is refused. The tests are laid over the
+commit the branch left from and must fail there, then must pass at the
+head. A refactor or version bump says so in the pull request body, on a
+line `No failing test needed: <why>`, where a reviewer can see it.
 
 ## Changing andon for your repo
 

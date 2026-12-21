@@ -498,3 +498,24 @@ func reviewComment(file, branch, text string) string {
 	b.WriteString("\n\n</details>\n")
 	return b.String()
 }
+
+// prRunner is a tracker that can see a branch's pull request and its checks.
+type prRunner interface {
+	PRRun(branch string) (tracker.PRRun, error)
+}
+
+// prGreen runs the pr-green check (B-WORKFLOW-05): the branch's pull request
+// passed every check on head. A tracker that cannot see pull requests skips
+// it, and says so.
+func prGreen(s tracker.Backend, branch, head string) error {
+	r, ok := s.(prRunner)
+	if !ok {
+		fmt.Println("pr-green: skipped; only a GitHub tracker can see pull requests")
+		return nil
+	}
+	run, err := r.PRRun(branch)
+	if err != nil {
+		return fmt.Errorf("pr-green: %w", err)
+	}
+	return tracker.PRGreen(run, head)
+}

@@ -34,6 +34,9 @@ At `reviewing`:
    ones the person approved. andon posts the proof table on the issue; put
    it at the top of the pull request too, so the person sees the evidence
    where they merge.
+   Push first and let CI finish: the move is also refused until the pull
+   request passed every check on this commit (pr-green). Never tell the
+   person a change is ready while its checks are red or still running.
 
 At `merge-ready`, when it is your turn (andon.yaml's `approvals` does not
 list merge-ready; `andon issue show N` says whose turn it is):
