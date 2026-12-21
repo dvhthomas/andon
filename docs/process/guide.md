@@ -470,6 +470,14 @@ whose checks are red. What makes andon binding is GitHub itself:
 3. `andon fails-first --pr <n>` and the gate in the ordinary pull request
    workflow, also required.
 
+When a check fails, the work goes back without anyone asking. The
+workflow `andon watch` writes has a second job: when a workflow that runs
+on pull requests fails, `andon rework --pr <n>` comments which checks
+failed and starts an agent to fix them, with a failing test first. After
+three tries it stops, comments once to the person, and starts nothing
+more. A repo whose andon-watch.yml predates this keeps its old file;
+delete it and run `andon watch` again to get the job.
+
 A comment an agent posts with the person's token through an app (GitHub
 shows it as posted via the app) never counts as the person's. A token on
 the person's own machine posts as the person, so an agent there should

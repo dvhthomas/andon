@@ -15,6 +15,8 @@ import (
 type prSource interface {
 	PullRequest(n int) (tracker.PR, error)
 	SetStatus(sha, state, description string) error
+	HeadChecks(sha string) ([]tracker.CheckRun, error)
+	Comment(n int, body string) error
 }
 
 // openPRs reaches a repo's pull requests; tests replace it.

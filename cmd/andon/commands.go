@@ -234,6 +234,15 @@ func commands() []command {
 			Run:      cmdPRCheck,
 		},
 		{
+			Name: "rework", Group: groupChecks,
+			Synopsis: "--pr N [--repo OWNER/REPO] [--person LOGIN]",
+			Summary:  "send a pull request with a failed check back to an agent, or stop it for the person",
+			About:    "Run by the watch workflow when a workflow run started by a pull request fails. With no failed check on the head it does nothing. Otherwise it comments which checks failed and prints the instructions for the agent that fixes them; after three tries it comments once to the person that the work has stopped, and exits with status 3 so no agent starts.",
+			Flags:    func(fs *flag.FlagSet) { (&prTarget{}).define(fs) },
+			Examples: []example{{"andon rework --pr \"$PR\"", "in andon-watch.yml's rework job, which andon watch writes"}},
+			Run:      cmdRework,
+		},
+		{
 			Name: "spec", Group: groupChecks,
 			Summary:  "which spec items are proven, and by which tests",
 			About:    "Lists every item in the standing spec (SPEC.md by default) as proven, with the test files that cite it in a `spec: <ID>` comment, or UNPROVEN. Reads the files in the working tree, including ones not yet committed. It reports; it does not fail on unproven items.",
