@@ -228,9 +228,9 @@ func commands() []command {
 			Name: "pr-check", Group: groupChecks,
 			Synopsis: "--pr N [--repo OWNER/REPO] [--person LOGIN] [--status]",
 			Summary:  "refuse a pull request that changes the factory's rules without the person's approval",
-			About:    "For CI, run from the base branch (pull_request_target) so a pull request cannot change the check that judges it. It reads only what GitHub records, never the pull request's code. A pull request that changes andon's settings, andon/**, .githooks/**, .github/workflows/** or .claude/settings.json needs a comment from the person whose first line is /approve, typed on GitHub (not posted through an app) after the head was pushed. --status sets the commit status `andon` on the head, so a ruleset on main can require it, including when a comment started the run.",
+			About:    "For CI, run from the base branch's copy of the workflow (workflow_run or issue_comment; GitHub blocks pull_request_target in public repos) so a pull request cannot change the check that judges it. It reads only what GitHub records, never the pull request's code. A pull request that changes andon's settings, andon/**, .githooks/**, .github/workflows/** or .claude/settings.json needs a comment from the person whose first line is /approve, typed on GitHub (not posted through an app) after the head was pushed. --status sets the commit status `andon` on the head, so a ruleset on main can require it, including when a comment started the run.",
 			Flags:    func(fs *flag.FlagSet) { (&prCheckOpts{}).define(fs) },
-			Examples: []example{{"andon pr-check --pr \"$PR\" --status", "in a pull_request_target workflow, with andon.yaml"}, {"andon pr-check --pr 40 --repo acme/app --person octocat", "no andon.yaml needed"}},
+			Examples: []example{{"andon pr-check --pr \"$PR\" --status", "in a workflow_run workflow, with andon.yaml"}, {"andon pr-check --pr 40 --repo acme/app --person octocat", "no andon.yaml needed"}},
 			Run:      cmdPRCheck,
 		},
 		{
