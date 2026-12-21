@@ -1599,6 +1599,13 @@ func moveStep(s tracker.Backend, id int, to, as string, p tracker.Proof, w track
 	if err := branchChecks(current, checks); err != nil {
 		return tracker.Issue{}, err
 	}
+	if slices.Contains(checks, tracker.CheckPRGreen) {
+		branchName, _ := gitOut(".", "rev-parse", "--abbrev-ref", "HEAD")
+		head, _ := gitOut(".", "rev-parse", "HEAD")
+		if err := prGreen(s, branchName, head); err != nil {
+			return tracker.Issue{}, err
+		}
+	}
 	proofEvent, proofMD, err := evidenceChecks(current, checks, p, w)
 	if err != nil {
 		return tracker.Issue{}, err

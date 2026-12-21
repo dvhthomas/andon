@@ -30,6 +30,7 @@ const (
 	CheckAccepted      = "accepted"        // each item has a tester's test that fails without the change
 	CheckTestsKept     = "tests-kept"      // no other role changed a test the tester wrote
 	CheckProven        = "proven"          // each item's own tests fail before and pass after, and it is as the person approved
+	CheckPRGreen       = "pr-green"        // the branch's pull request has passed every check on this commit
 )
 
 // CheckNames are the checks a move may list, with what each does.
@@ -44,6 +45,7 @@ var CheckNames = map[string]string{
 	CheckAccepted:      "every item is cited by a test the tester wrote, and its own tests fail without the change",
 	CheckTestsKept:     "no role but the tester changed a test the tester wrote",
 	CheckProven:        "each item's own tests fail without the change and pass with it, and the items are the ones the person approved",
+	CheckPRGreen:       "the branch's pull request has passed every check on the commit checked out",
 }
 
 // State is one state of a workflow: whose turn it is, and what it means.
@@ -122,7 +124,7 @@ func Default() Workflow {
 			{From: "accepting", To: "building", Accepts: ev(FileEv), Checks: []string{CheckAccepted}},
 			{From: "building", To: "verifying", Accepts: ev(GateEv), Checks: []string{CheckBuildFinished, CheckRed}},
 			{From: "verifying", To: "reviewing", Accepts: ev(FileEv), Checks: []string{CheckTestsKept}},
-			{From: "reviewing", To: "merge-ready", Accepts: ev(GateEv), Checks: []string{CheckRed, CheckBranchRules, CheckIncludesMain, CheckNoOverlap, CheckTestsKept, CheckProven}},
+			{From: "reviewing", To: "merge-ready", Accepts: ev(GateEv), Checks: []string{CheckRed, CheckBranchRules, CheckIncludesMain, CheckNoOverlap, CheckTestsKept, CheckProven, CheckPRGreen}},
 			{From: "merge-ready", To: Done},
 			// Rework: back with the failing output, or the reason.
 			{From: "building", To: "accepting", Accepts: ev(ReasonEv), Rework: true},

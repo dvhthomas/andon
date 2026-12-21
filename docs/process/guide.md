@@ -310,6 +310,10 @@ around a refusal. These are the checks that refuse moves most often:
   the proof (`andon proof --issue N` runs it on its own): each item's own
   tests fail without the change and pass with it, and the items are the
   ones the person approved. Its table is recorded and posted on the issue.
+  Last, the pull request (pr-green): with a GitHub tracker, the branch's open
+  pull request must be at the commit checked out, and every check on it must
+  have passed. Push and wait for CI; a red or unfinished run is refused, with
+  the failing checks named.
 
 ### How to commit
 
