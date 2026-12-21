@@ -320,6 +320,32 @@ version that wrote it (main, for a build with no version), since a newer
 andon than the last release may be what reads the comment. Nothing else in
 andon needs the workflow: without it, the next agent that runs andon picks the comment up.
 
+### B-REWORK-01 A red pull request goes back to an agent, three times at most
+`andon rework --pr <n>` decides what happens after a check fails on a
+pull request. When none of the head's checks failed (a newer push, or a
+re-run that passed) it does nothing. Otherwise it counts the times it has
+already sent this pull request back, from its own marked comments on it.
+Under three, it comments which checks failed and that this is try k of
+three, and prints the instructions for the agent that fixes it: read the
+failing logs, show the failure with a test, fix the cause, push, and
+treat a flaky test as a bug, never re-running until green. At three, it
+comments once to the person, by their login, that the checks failed three
+times and the work has stopped for them to decide, and exits with status
+3 so nothing starts an agent. `andon watch` writes a second job in
+andon-watch.yml that runs it when a workflow run started by a pull
+request fails, for each workflow that runs on pull requests, and starts
+the agent with what it printed.
+
+Example: a pull request whose `test` check failed, sent back twice
+before, gets the comment "andon: checks failed: test. Sending it back to
+an agent (try 3 of 3)."; the fourth red gets "@dvhthomas: the checks on
+this pull request failed 3 times. andon has stopped; it is yours to
+decide." and exit status 3.
+Proven by: command tests with a fake GitHub: green does nothing, the
+first red comments and prints the instructions, the fourth stops and
+names the person, and the stop comment is posted once; a watch test that
+the workflow has the rework job for the repo's pull request workflows.
+
 ### B-INIT-06 andon runs at the top of a git repo
 Every command but `guide`, `version` and `guard` runs only in the top folder of
 a git repo: andon's evidence is git's (commits, their messages, the tree a
@@ -488,6 +514,43 @@ Example: a pull request that changes `impl/tax.go` and no test is refused
 with `fails-first: impl/tax.go changed, but no test did`.
 Proven by: command tests on a lab repository: a test that fails first, no
 test, a test that already passes, a test that still fails, and the opt-out.
+When `--pr <n>` is given, the opt-out is no longer a line the author
+writes: it is a comment on the pull request from the person (andon.yaml's
+`person_github`, or `--person`), typed on GitHub rather than posted
+through an app, posted after the head was pushed, whose first line is
+`/skip fails-first <why>` with a reason of three words or more. A
+`No failing test needed:` line in the body is then ignored.
+
+Example: with `--pr 40`, a body line `No failing test needed: refactor`
+and no comment from the person, a pull request that changes a code file and
+no test is still refused.
+Proven by: command tests with a fake GitHub: the person's typed `/skip`
+passes, a `/skip` posted through an app is refused, one posted before the
+latest push is refused, and the body line alone is refused.
+
+### B-PR-02 The rules of the factory change only with the person's approval
+`andon pr-check --pr <n>` judges a pull request on GitHub without running
+any of its code, so CI can run it from the base branch
+(`pull_request_target`) and require it on `main`. It refuses the pull
+request when it changes a guarded file (andon's settings, `andon/**`,
+`.githooks/**`, `.github/workflows/**` or `.claude/settings.json`) and
+the person has not approved it: a comment from the person, typed on
+GitHub rather than posted through an app, after the head was pushed,
+whose first line is `/approve`. The time of the push is when GitHub
+created the head commit's first check suite, which the author cannot set.
+With `--status` it also sets the commit status `andon` on the head, so a
+run started by a comment counts for the pull request. The repo and person
+come from andon.yaml, or `--repo` and `--person` where there is none.
+
+Example: a pull request that edits the workflow ci.yml under
+.github/workflows, with no comment from the person, is refused with
+"pr-check: .github/workflows/ci.yml is one of the person's files;
+@dvhthomas approves this pull request with a /approve comment typed on
+GitHub".
+Proven by: unit tests of the decision (typed approval passes; through an
+app, before the push, from someone else, or none is refused; no guarded
+file passes) and a command test with a fake GitHub that sets the status.
+
 
 ### B-WORKFLOW-02 An issue finishes under the workflow it started with
 When an issue is created, andon saves a copy of the repo's workflow in

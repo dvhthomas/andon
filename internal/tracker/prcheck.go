@@ -12,6 +12,7 @@ type CheckRun struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
+	StartedAt  string `json:"started_at"` // RFC 3339; a re-run starts later
 }
 
 // PRRun is a branch's open pull request and the checks on its head.
@@ -77,16 +78,46 @@ func (g GitHub) PRRun(branch string) (PRRun, error) {
 		return PRRun{}, nil
 	}
 	run := PRRun{Found: true, Number: pulls[0].Number, Head: pulls[0].Head.SHA}
-	out, err = g.api("GET", fmt.Sprintf("repos/%s/commits/%s/check-runs?per_page=100", g.Repo, run.Head), nil, "")
-	if err != nil {
+	if run.Checks, err = g.HeadChecks(run.Head); err != nil {
 		return PRRun{}, err
+	}
+	return run, nil
+}
+
+// HeadChecks are the check runs on commit sha.
+func (g GitHub) HeadChecks(sha string) ([]CheckRun, error) {
+	out, err := g.api("GET", fmt.Sprintf("repos/%s/commits/%s/check-runs?per_page=100", g.Repo, sha), nil, "")
+	if err != nil {
+		return nil, err
 	}
 	var checks struct {
 		Runs []CheckRun `json:"check_runs"`
 	}
 	if err := json.Unmarshal(out, &checks); err != nil {
-		return PRRun{}, fmt.Errorf("reading check runs: %w", err)
+		return nil, fmt.Errorf("reading check runs: %w", err)
 	}
-	run.Checks = checks.Runs
-	return run, nil
+	return checks.Runs, nil
+}
+
+// Failed are the names of the checks whose latest run failed: a re-run
+// that passed, or a run cancelled for a newer one, clears an older failure.
+func Failed(runs []CheckRun) []string {
+	latest := map[string]CheckRun{}
+	var order []string
+	for _, r := range runs {
+		was, seen := latest[r.Name]
+		if !seen {
+			order = append(order, r.Name)
+		}
+		if !seen || r.StartedAt > was.StartedAt {
+			latest[r.Name] = r
+		}
+	}
+	var out []string
+	for _, name := range order {
+		if r := latest[name]; r.Status == "completed" && !passing[r.Conclusion] && r.Conclusion != "cancelled" {
+			out = append(out, name)
+		}
+	}
+	return out
 }

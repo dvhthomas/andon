@@ -6,7 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // watchWorkflow is the GitHub Actions workflow andon watch writes.
@@ -40,12 +43,13 @@ const watchTemplate = `name: andon watch
 on:
   issue_comment:
     types: [created]
-
+%[5]s
 permissions: {}
 
 jobs:
   work:
     if: >-
+      github.event_name == 'issue_comment' &&
       !github.event.issue.pull_request &&
       github.event.comment.user.login == '%[1]s' &&
       (startsWith(github.event.comment.body, '/approve') || startsWith(github.event.comment.body, '/revise'))
@@ -81,7 +85,129 @@ jobs:
             it as the role it names. Then run the brief again for the next
             role, and keep going until the issue is done or andon says it is
             the person's turn. Never make the person's moves yourself.
+%[6]s`
+
+// reworkTrigger and reworkJob are the watch workflow's parts that send a
+// red pull request back to an agent (B-REWORK-01). The trigger takes the
+// workflows to watch, as quoted names; the job takes the token's secret,
+// the API key's secret and the andon version, as watchTemplate does.
+const reworkTrigger = `  workflow_run:
+    workflows: [%[1]s]
+    types: [completed]
 `
+
+const reworkJob = `
+  rework:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.pull_requests[0] != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    concurrency: andon-pr-${{ github.event.workflow_run.pull_requests[0].number }}
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      checks: read
+      id-token: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+
+      - name: Install andon
+        run: go install github.com/dvhthomas/andon/cmd/andon@%[3]s
+
+      # Exits 3, and so stops here, once the pull request has been sent
+      # back three times: then it is the person's to decide.
+      - name: Decide
+        id: rework
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          {
+            echo 'prompt<<ANDON_EOF'
+            andon rework --pr "$PR"
+            echo 'ANDON_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Fix the pull request
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.%[1]s }}
+          anthropic_api_key: ${{ secrets.%[2]s }}
+          claude_args: "--max-turns 300 --allowedTools Bash,Read,Edit,MultiEdit,Write,Glob,Grep"
+          prompt: ${{ steps.rework.outputs.prompt }}
+`
+
+// prWorkflows are the names of the repo's workflows that run on pull
+// requests, which the watcher sends back to an agent when they fail.
+func prWorkflows(dir string) []string {
+	files, _ := filepath.Glob(filepath.Join(dir, "*.yml"))
+	more, _ := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	var names []string
+	for _, f := range append(files, more...) {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var wf struct {
+			Name string    `yaml:"name"`
+			On   yaml.Node `yaml:"on"`
+		}
+		if yaml.Unmarshal(raw, &wf) != nil || wf.Name == "" || !onPullRequest(wf.On) {
+			continue
+		}
+		names = append(names, wf.Name)
+	}
+	return names
+}
+
+// onPullRequest: a workflow's on: names the pull_request event, as a
+// word, a list entry or a key.
+func onPullRequest(on yaml.Node) bool {
+	switch on.Kind {
+	case yaml.ScalarNode:
+		return on.Value == "pull_request"
+	case yaml.SequenceNode:
+		for _, n := range on.Content {
+			if n.Value == "pull_request" {
+				return true
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i < len(on.Content); i += 2 {
+			if on.Content[i].Value == "pull_request" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// watchFile is the workflow for this repo: the approval job, and the
+// rework job when some workflow runs on pull requests.
+func watchFile(person, version string) []byte {
+	trigger, job := "", ""
+	if names := prWorkflows(filepath.Dir(watchWorkflow)); len(names) > 0 {
+		quoted := make([]string, len(names))
+		for i, n := range names {
+			quoted[i] = strconv.Quote(n)
+		}
+		trigger = fmt.Sprintf(reworkTrigger, strings.Join(quoted, ", "))
+		job = fmt.Sprintf(reworkJob, watchSecret, watchAPIKeySecret, version)
+	}
+	return fmt.Appendf(nil, watchTemplate, person, watchSecret, version, watchAPIKeySecret, trigger, job)
+}
 
 // askSecret asks the person for the agent's token at the terminal. Tests
 // replace it.
@@ -121,7 +247,7 @@ func cmdWatch(args []string) error {
 		if err := os.MkdirAll(filepath.Dir(watchWorkflow), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(watchWorkflow, fmt.Appendf(nil, watchTemplate, cfg.PersonGitHub, watchSecret, watchVersion(buildVersion()), watchAPIKeySecret), 0o644); err != nil {
+		if err := os.WriteFile(watchWorkflow, watchFile(cfg.PersonGitHub, watchVersion(buildVersion())), 0o644); err != nil {
 			return err
 		}
 		fmt.Printf("wrote: %s (commit it to the main branch)\n", watchWorkflow)

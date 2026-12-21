@@ -17,6 +17,7 @@ const (
 	exitOK      = 0
 	exitFailed  = 1  // a check found problems, or something andon ran failed
 	exitRefused = 2  // guard refused a write; agent hooks read 2 as "blocked"
+	exitStopped = 3  // andon stopped the work for the person: start no agent
 	exitUsage   = 64 // the call was wrong: command, flag, argument, folder or variable (EX_USAGE)
 )
 
@@ -86,6 +87,8 @@ func describe(w io.Writer, err error) int {
 		return exitUsage
 	case errors.As(err, new(refusal)):
 		return exitRefused
+	case errors.As(err, new(stopped)):
+		return exitStopped
 	}
 	return exitFailed
 }

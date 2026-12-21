@@ -10,6 +10,7 @@ import (
 	"github.com/dvhthomas/andon/internal/config"
 	"github.com/dvhthomas/andon/internal/glob"
 	itemproof "github.com/dvhthomas/andon/internal/proof"
+	"github.com/dvhthomas/andon/internal/prpolicy"
 	"github.com/dvhthomas/andon/internal/red"
 )
 
@@ -18,12 +19,14 @@ import (
 var noTestNeeded = regexp.MustCompile(`(?im)^\s*no failing test needed:\s*\S`)
 
 type failsFirstOpts struct {
+	prTarget
 	base  string
 	code  list
 	prove list
 }
 
 func (o *failsFirstOpts) define(fs *flag.FlagSet) {
+	o.prTarget.define(fs)
 	fs.StringVar(&o.base, "base", "origin/main", "The `ref` the pull request merges into; its tests are run on the commit where the branch left it.")
 	fs.Var(&o.code, "code", "A `glob` of files that are code; a changed file matching it, and no test rule, needs a test. Repeatable.")
 	fs.Var(&o.prove, "prove", "A test rule, `glob=command`, as in andon.yaml's prove: ({files}, {dirs}). Added to andon.yaml's rules, or used alone where there is no andon.yaml. Repeatable.")
@@ -74,6 +77,26 @@ body on a line of its own:
 
   No failing test needed: <why>`
 
+const failsFirstPersonHow = `Write a test that shows the bug or the new behaviour, see it fail on the
+base, then change the code until it passes. If nothing a user or a caller
+can observe changed (a refactor, a version bump), @%s can let it through
+with a comment typed on the pull request:
+
+  /skip fails-first <why>`
+
+// personSkip is the person's typed /skip fails-first on the pull request.
+func personSkip(o prTarget) (string, bool, error) {
+	if err := o.resolve("fails-first"); err != nil {
+		return "", false, err
+	}
+	pr, err := openPRs(o.repo).PullRequest(o.pr)
+	if err != nil {
+		return "", false, err
+	}
+	reason, ok := prpolicy.Skip(pr, o.person, "fails-first")
+	return reason, ok, nil
+}
+
 // cmdFailsFirst judges a pull request: a change to code must come with a
 // test that fails without it and passes with it (B-PR-01).
 func cmdFailsFirst(args []string) error {
@@ -110,12 +133,23 @@ func cmdFailsFirst(args []string) error {
 		fmt.Println("fails-first: no code changed")
 		return nil
 	}
-	if noTestNeeded.MatchString(os.Getenv("PR_BODY")) {
+	how := failsFirstHow
+	if o.pr > 0 {
+		reason, skipped, err := personSkip(o.prTarget)
+		if err != nil {
+			return err
+		}
+		if skipped {
+			fmt.Printf("fails-first: @%s skipped it: %s\n", o.person, reason)
+			return nil
+		}
+		how = fmt.Sprintf(failsFirstPersonHow, o.person)
+	} else if noTestNeeded.MatchString(os.Getenv("PR_BODY")) {
 		fmt.Println("fails-first: the pull request says no failing test is needed")
 		return nil
 	}
 	if len(tests) == 0 {
-		return fmt.Errorf("fails-first: %s changed, but no test did.\n\n%s", strings.Join(codeFiles, ", "), failsFirstHow)
+		return fmt.Errorf("fails-first: %s changed, but no test did.\n\n%s", strings.Join(codeFiles, ", "), how)
 	}
 	cmds, _, _ := itemproof.Commands(rules, tests)
 	before, err := red.RunAt(".", mergeBase, tests, cmds)
@@ -123,7 +157,7 @@ func cmdFailsFirst(args []string) error {
 		return err
 	}
 	if !before.Failed {
-		return fmt.Errorf("fails-first: the tests this change adds (%s) pass without the change, so they do not show it.\n\n%s", strings.Join(tests, ", "), failsFirstHow)
+		return fmt.Errorf("fails-first: the tests this change adds (%s) pass without the change, so they do not show it.\n\n%s", strings.Join(tests, ", "), how)
 	}
 	after, err := red.RunAt(".", "HEAD", tests, cmds)
 	if err != nil {
