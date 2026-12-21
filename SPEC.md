@@ -320,6 +320,32 @@ version that wrote it (main, for a build with no version), since a newer
 andon than the last release may be what reads the comment. Nothing else in
 andon needs the workflow: without it, the next agent that runs andon picks the comment up.
 
+### B-REWORK-01 A red pull request goes back to an agent, three times at most
+`andon rework --pr <n>` decides what happens after a check fails on a
+pull request. When none of the head's checks failed (a newer push, or a
+re-run that passed) it does nothing. Otherwise it counts the times it has
+already sent this pull request back, from its own marked comments on it.
+Under three, it comments which checks failed and that this is try k of
+three, and prints the instructions for the agent that fixes it: read the
+failing logs, show the failure with a test, fix the cause, push, and
+treat a flaky test as a bug, never re-running until green. At three, it
+comments once to the person, by their login, that the checks failed three
+times and the work has stopped for them to decide, and exits with status
+3 so nothing starts an agent. `andon watch` writes a second job in
+andon-watch.yml that runs it when a workflow run started by a pull
+request fails, for each workflow that runs on pull requests, and starts
+the agent with what it printed.
+
+Example: a pull request whose `test` check failed, sent back twice
+before, gets the comment "andon: checks failed: test. Sending it back to
+an agent (try 3 of 3)."; the fourth red gets "@dvhthomas: the checks on
+this pull request failed 3 times. andon has stopped; it is yours to
+decide." and exit status 3.
+Proven by: command tests with a fake GitHub: green does nothing, the
+first red comments and prints the instructions, the fourth stops and
+names the person, and the stop comment is posted once; a watch test that
+the workflow has the rework job for the repo's pull request workflows.
+
 ### B-INIT-06 andon runs at the top of a git repo
 Every command but `guide`, `version` and `guard` runs only in the top folder of
 a git repo: andon's evidence is git's (commits, their messages, the tree a
