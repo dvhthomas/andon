@@ -17,16 +17,10 @@ import (
 // failing test. It must give a reason after the colon (B-PR-01).
 var noTestNeeded = regexp.MustCompile(`(?im)^\s*no failing test needed:\s*\S`)
 
-// listFlag collects a repeatable flag.
-type listFlag []string
-
-func (l *listFlag) String() string     { return strings.Join(*l, ", ") }
-func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
-
 type failsFirstOpts struct {
 	base  string
-	code  listFlag
-	prove listFlag
+	code  list
+	prove list
 }
 
 func (o *failsFirstOpts) define(fs *flag.FlagSet) {

@@ -25,7 +25,7 @@ func failsFirst(t *testing.T, body string) (string, error) {
 	t.Setenv("PR_BODY", body)
 	var err error
 	out := captureStdout(t, func() error {
-		err = cmdFailsFirst([]string{"--base", "main", "--code", "*.sh",
+		err = cmdFailsFirst([]string{"--base", "main", "--code", "*.sh", "--code", "lib/**",
 			"--prove", `test/*.sh=for f in {files}; do sh "$f" || exit 1; done`})
 		return nil
 	})
