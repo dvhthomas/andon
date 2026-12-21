@@ -488,6 +488,42 @@ Example: a pull request that changes `impl/tax.go` and no test is refused
 with `fails-first: impl/tax.go changed, but no test did`.
 Proven by: command tests on a lab repository: a test that fails first, no
 test, a test that already passes, a test that still fails, and the opt-out.
+When `--pr <n>` is given, the opt-out is no longer a line the author
+writes: it is a comment on the pull request from the person (andon.yaml's
+`person_github`, or `--person`), typed on GitHub rather than posted
+through an app, posted after the head was pushed, whose first line is
+`/skip fails-first <why>` with a reason of three words or more. A
+`No failing test needed:` line in the body is then ignored.
+
+Example: with `--pr 40`, a body line `No failing test needed: refactor`
+and no comment from the person, a pull request that changes `tax.sh` and
+no test is still refused.
+Proven by: command tests with a fake GitHub: the person's typed `/skip`
+passes, a `/skip` posted through an app is refused, one posted before the
+latest push is refused, and the body line alone is refused.
+
+### B-PR-02 The rules of the factory change only with the person's approval
+`andon pr-check --pr <n>` judges a pull request on GitHub without running
+any of its code, so CI can run it from the base branch
+(`pull_request_target`) and require it on `main`. It refuses the pull
+request when it changes a guarded file (andon's settings, `andon/**`,
+`.githooks/**`, `.github/workflows/**` or `.claude/settings.json`) and
+the person has not approved it: a comment from the person, typed on
+GitHub rather than posted through an app, after the head was pushed,
+whose first line is `/approve`. The time of the push is when GitHub
+created the head commit's first check suite, which the author cannot set.
+With `--status` it also sets the commit status `andon` on the head, so a
+run started by a comment counts for the pull request. The repo and person
+come from andon.yaml, or `--repo` and `--person` where there is none.
+
+Example: a pull request that edits `.github/workflows/ci.yml` with no
+comment from the person is refused with `pr-check: .github/workflows/ci.yml
+is one of the person's files; @dvhthomas approves this pull request with a
+/approve comment typed on GitHub`.
+Proven by: unit tests of the decision (typed approval passes; through an
+app, before the push, from someone else, or none is refused; no guarded
+file passes) and a command test with a fake GitHub that sets the status.
+
 
 ### B-WORKFLOW-02 An issue finishes under the workflow it started with
 When an issue is created, andon saves a copy of the repo's workflow in
