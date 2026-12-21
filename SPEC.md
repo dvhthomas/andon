@@ -530,8 +530,9 @@ latest push is refused, and the body line alone is refused.
 
 ### B-PR-02 The rules of the factory change only with the person's approval
 `andon pr-check --pr <n>` judges a pull request on GitHub without running
-any of its code, so CI can run it from the base branch
-(`pull_request_target`) and require it on `main`. It refuses the pull
+any of its code, so CI can run it from the base branch's copy of the
+workflow (`workflow_run` or `issue_comment`, never `pull_request_target`,
+which GitHub blocks in public repos) and require it on `main`. It refuses the pull
 request when it changes a guarded file (andon's settings, `andon/**`,
 `.githooks/**`, `.github/workflows/**` or `.claude/settings.json`) and
 the person has not approved it: a comment from the person, typed on
