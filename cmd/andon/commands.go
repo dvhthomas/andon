@@ -216,6 +216,15 @@ func commands() []command {
 			Run:      cmdEscapes,
 		},
 		{
+			Name: "fails-first", Group: groupChecks,
+			Synopsis: "--code GLOB... [--base REF] [--prove GLOB=COMMAND...]",
+			Summary:  "refuse a pull request whose code change has no test that fails without it",
+			About:    "For CI on any pull request, with or without an andon issue. Code files are the changed files matching a --code glob that no test rule matches; tests are the changed files a prove: rule matches (andon.yaml's, or --prove, which needs no andon.yaml). If code changed, the pull request must change a test; laid over the merge base its tests must fail, and at the head they must pass. A line `No failing test needed: <why>` in the PR_BODY environment variable lets a refactor or version bump through, in plain sight.",
+			Flags:    func(fs *flag.FlagSet) { (&failsFirstOpts{}).define(fs) },
+			Examples: []example{{"PR_BODY=\"$BODY\" andon fails-first --base origin/main --code 'internal/**' --code 'cmd/**'", "uses andon.yaml's prove: rules"}, {"andon fails-first --code '**/*.go' --prove '**/*_test.go=go test {dirs}'", "no andon.yaml needed"}},
+			Run:      cmdFailsFirst,
+		},
+		{
 			Name: "spec", Group: groupChecks,
 			Summary:  "which spec items are proven, and by which tests",
 			About:    "Lists every item in the standing spec (SPEC.md by default) as proven, with the test files that cite it in a `spec: <ID>` comment, or UNPROVEN. Reads the files in the working tree, including ones not yet committed. It reports; it does not fail on unproven items.",

@@ -428,6 +428,23 @@ each was checked when it was committed. Then the merger records it:
 `andon issue move 12 done --as reviewer` (or `--as person`). Andon does not
 check that the branch was merged before this move.
 
+### Pull requests without an issue
+
+Not every change starts as an andon issue, but every change to code should
+come with a test that fails without it. `andon fails-first` checks that on
+any pull request, so CI can require it:
+
+```text
+PR_BODY="$BODY" andon fails-first --base origin/main --code 'internal/**' --code 'cmd/**'
+```
+
+It finds the changed code (the `--code` globs) and the changed tests
+(andon.yaml's `prove:` rules, or `--prove 'glob=command'` in a repo with no
+andon.yaml). Code with no test is refused. The tests are laid over the
+commit the branch left from and must fail there, then must pass at the
+head. A refactor or version bump says so in the pull request body, on a
+line `No failing test needed: <why>`, where a reviewer can see it.
+
 ## Changing andon for your repo
 
 Everything a repo can change is in its `andon.yaml` and its `andon/`
