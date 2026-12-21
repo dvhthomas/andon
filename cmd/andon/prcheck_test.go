@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/dvhthomas/andon/internal/prpolicy"
+	"github.com/dvhthomas/andon/internal/tracker"
 )
 
 // fakePRs is GitHub as pr-check and fails-first --pr see it: one pull
@@ -12,6 +13,14 @@ import (
 type fakePRs struct {
 	pr       prpolicy.PR
 	statuses []string // "state: description"
+	checks   []tracker.CheckRun
+	posted   []string // comments posted on the pull request
+}
+
+func (f *fakePRs) HeadChecks(sha string) ([]tracker.CheckRun, error) { return f.checks, nil }
+func (f *fakePRs) Comment(n int, body string) error {
+	f.posted = append(f.posted, body)
+	return nil
 }
 
 func (f *fakePRs) PullRequest(n int) (prpolicy.PR, error) { return f.pr, nil }
