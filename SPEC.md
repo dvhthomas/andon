@@ -457,6 +457,21 @@ workflow the issue saved. The merge is the fact the move records, so it
 asks no one. An issue closed any other way stays as its record says, and
 andon reopens it as before.
 
+### B-WORKFLOW-05 A clean pull request run is evidence
+The check `pr-green` refuses a move until the issue's branch has an open
+pull request whose head is the commit checked out, and every check run on
+that commit has finished as success, neutral or skipped. It names what is
+missing: no pull request, a head that is not pushed, checks still running,
+or the checks that failed. The built-in workflow runs it on reviewing →
+merge-ready, so no one is told a change is ready while its CI is red or
+unfinished. Only a GitHub tracker can see pull requests; with any other
+tracker the check says it was skipped.
+
+Example: reviewing → merge-ready on a branch whose pull request has `test`
+failed is refused with `pr-green: failed: test`.
+Proven by: unit tests of the verdict, and a command test with a tracker
+that reports check runs.
+
 ### B-WORKFLOW-02 An issue finishes under the workflow it started with
 When an issue is created, andon saves a copy of the repo's workflow in
 the evidence store and records its fingerprint on the issue. Every move and
