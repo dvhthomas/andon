@@ -472,6 +472,23 @@ failed is refused with `pr-green: failed: test`.
 Proven by: unit tests of the verdict, and a command test with a tracker
 that reports check runs.
 
+### B-PR-01 A change to code comes with a test that fails without it
+`andon fails-first --base <ref> --code <glob>...` judges a pull request,
+with or without an andon issue, so CI can require it. Code files are the
+changed files matching a `--code` glob that are not tests; tests are the
+changed files matching a `prove:` rule (andon.yaml's, or `--prove
+'<glob>=<command>'`, which needs no andon.yaml). It passes when no code
+file changed, or when the body in `PR_BODY` has a line
+`No failing test needed: <why>`. Otherwise the pull request must add or
+change a test; those tests, laid over the merge base, must fail, and at
+the head they must pass. Each refusal says which of the three is missing
+and how to fix it.
+
+Example: a pull request that changes `impl/tax.go` and no test is refused
+with `fails-first: impl/tax.go changed, but no test did`.
+Proven by: command tests on a lab repository: a test that fails first, no
+test, a test that already passes, a test that still fails, and the opt-out.
+
 ### B-WORKFLOW-02 An issue finishes under the workflow it started with
 When an issue is created, andon saves a copy of the repo's workflow in
 the evidence store and records its fingerprint on the issue. Every move and
