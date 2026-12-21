@@ -496,7 +496,7 @@ through an app, posted after the head was pushed, whose first line is
 `No failing test needed:` line in the body is then ignored.
 
 Example: with `--pr 40`, a body line `No failing test needed: refactor`
-and no comment from the person, a pull request that changes `tax.sh` and
+and no comment from the person, a pull request that changes a code file and
 no test is still refused.
 Proven by: command tests with a fake GitHub: the person's typed `/skip`
 passes, a `/skip` posted through an app is refused, one posted before the
@@ -516,10 +516,11 @@ With `--status` it also sets the commit status `andon` on the head, so a
 run started by a comment counts for the pull request. The repo and person
 come from andon.yaml, or `--repo` and `--person` where there is none.
 
-Example: a pull request that edits `.github/workflows/ci.yml` with no
-comment from the person is refused with `pr-check: .github/workflows/ci.yml
-is one of the person's files; @dvhthomas approves this pull request with a
-/approve comment typed on GitHub`.
+Example: a pull request that edits the workflow ci.yml under
+.github/workflows, with no comment from the person, is refused with
+"pr-check: .github/workflows/ci.yml is one of the person's files;
+@dvhthomas approves this pull request with a /approve comment typed on
+GitHub".
 Proven by: unit tests of the decision (typed approval passes; through an
 app, before the push, from someone else, or none is refused; no guarded
 file passes) and a command test with a fake GitHub that sets the status.
