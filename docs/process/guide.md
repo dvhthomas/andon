@@ -445,6 +445,36 @@ commit the branch left from and must fail there, then must pass at the
 head. A refactor or version bump says so in the pull request body, on a
 line `No failing test needed: <why>`, where a reviewer can see it.
 
+That line is the author's own word. To make the person the only one who can
+let a change through without a test, give `--pr <n>`: the body line is then
+ignored, and the only way past is a comment the person types on the pull
+request after the latest push, `/skip fails-first <why>`.
+
+### Making the checks impossible to walk around
+
+A check an agent can skip is advice. Git hooks run only where someone set
+them up, and an agent with the person's token can merge a pull request
+whose checks are red. What makes andon binding is GitHub itself:
+
+1. A ruleset on `main`: changes only by pull request, the required checks
+   must pass, and nobody on the bypass list. Agents often act with the
+   person's token, so a bypass for admins is a bypass for agents.
+2. `andon pr-check --pr <n> --status` in a workflow triggered by
+   `pull_request_target` and `issue_comment`. It runs `main`'s copy of the
+   workflow, so a pull request cannot edit the check that judges it, and it
+   reads only what GitHub records, never the pull request's code. It
+   refuses a change to andon's settings, `andon/**`, `.githooks/**`,
+   `.github/workflows/**` or `.claude/settings.json` until the person
+   comments `/approve`, typed on GitHub after the latest push. It sets the
+   commit status `andon`, which the ruleset requires.
+3. `andon fails-first --pr <n>` and the gate in the ordinary pull request
+   workflow, also required.
+
+A comment an agent posts with the person's token through an app (GitHub
+shows it as posted via the app) never counts as the person's. A token on
+the person's own machine posts as the person, so an agent there should
+use its own GitHub identity.
+
 ## Changing andon for your repo
 
 Everything a repo can change is in its `andon.yaml` and its `andon/`
