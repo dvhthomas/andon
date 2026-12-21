@@ -39,8 +39,11 @@ func (g GitHub) PullRequest(n int) (PR, error) {
 	var head struct {
 		Head struct{ SHA string } `json:"head"`
 	}
-	if err := json.Unmarshal(raw, &head); err != nil || head.Head.SHA == "" {
-		return pr, fmt.Errorf("pull request #%d in %s: no head commit (%v)", n, g.Repo, err)
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return pr, fmt.Errorf("pull request #%d in %s: %w", n, g.Repo, err)
+	}
+	if head.Head.SHA == "" {
+		return pr, fmt.Errorf("pull request #%d in %s has no head commit", n, g.Repo)
 	}
 	pr.Head = head.Head.SHA
 
