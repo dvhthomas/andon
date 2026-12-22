@@ -17,6 +17,7 @@ before anything else. `andon guide` explains the whole process.
   `docs/process/guide.md`, tables filled from the code).
 - Reconcile and record what was learned, the step no change skips: `docs/process/learned.md`.
 - Findings about andon itself: `docs/knowledge/`. Decisions: `docs/adr/`.
+- Built-in instructions for each role, embedded in the binary: `roles/`.
 - The workflow graph as data: `internal/tracker/graph.go`.
 - Role lanes as data: `internal/branch/branch.go`.
 
