@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/dvhthomas/andon/internal/branch"
@@ -88,5 +89,55 @@ func TestInitSpellsOutTheBuiltInRolesAndWorkflow(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, cfg.SharedInstructions)); err != nil {
 		t.Errorf("shared instructions: %v", err)
+	}
+}
+
+// The role files a maintainer finds at the top of andon's own repo are the
+// ones the binary holds and init writes.
+// spec: B-ROLES-03
+func TestBuiltinRolesAreTheFilesInTheTopLevelRolesFolder(t *testing.T) {
+	source := filepath.Join("..", "..", "roles")
+	want := []string{"common.md"}
+	for role := range branch.BuiltinLanes(config.Defaults()) {
+		want = append(want, role+".md")
+	}
+	slices.Sort(want)
+
+	dir := t.TempDir()
+	if _, _, err := Init(dir, opts()); err != nil {
+		t.Fatal(err)
+	}
+	for place, folder := range map[string]string{"andon's roles/": source, "the repo init wrote": filepath.Join(dir, RolesDir)} {
+		entries, err := os.ReadDir(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, e := range entries {
+			got = append(got, e.Name())
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s holds %v, want %v", place, got, want)
+		}
+	}
+	for _, file := range want {
+		body, err := os.ReadFile(filepath.Join(source, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		written, _ := os.ReadFile(filepath.Join(dir, RolesDir, file))
+		if string(written) != string(body) {
+			t.Errorf("init wrote a %s that differs from roles/%s", file, file)
+		}
+		if builtin, err := BuiltinRole(strings.TrimSuffix(file, ".md")); err != nil || string(builtin) != string(body) {
+			t.Errorf("the built-in %s differs from roles/%s (%v)", file, file, err)
+		}
+	}
+	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readme), "](roles/)") {
+		t.Error("the README does not link to roles/")
 	}
 }
