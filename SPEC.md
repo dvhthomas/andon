@@ -632,9 +632,11 @@ specifying → spec-review is refused unless:
   questions, each recorded on the issue by `andon issue answer`
   (B-SPECQ-02), and the spec file's `## Questions` section (or
   `## Clarifications`, where a spec tool such as spec-kit's
-  `/speckit.clarify` writes them) quotes every recorded answer, so an answer
-  the agent wrote itself does not count. andon checks the result, not the
-  tool that asked;
+  `/speckit.clarify` writes them) states the decision recorded with every
+  answer, so a decision the person did not give does not count. andon checks
+  the result, not the tool that asked;
+- the spec does not name the person: andon.yaml's `person_github` login
+  appears nowhere in it (I-PERSON-06);
 - every item in the spec file has a line starting `Example:` (or a fenced
   block) with the exact input and the exact result or error, and a line
   starting `Proven by:` naming the evidence that will show it is met (a
@@ -652,18 +654,24 @@ specifying → spec-review is refused unless:
 Each failing rule is named, so the pm knows what to add.
 
 Example: a spec with no `## Questions` section is refused with
-`spec: no ## Questions section: interview the person and quote each answer`.
+`spec: no ## Questions (or ## Clarifications) section: interview the person and state each decision`.
 Proven by: unit tests of the readiness rules and a command test of the move.
 
 ### B-SPECQ-02 The person's answers are recorded, not retold
-`andon issue answer N --question "<question>" [--point <role>-<n>]` records
-the person's answer on the issue, from their words relayed with `--said -`
-(only with `person_confirm: agent`) or from their comment on a GitHub issue
-with `--comment <URL>` (only by `person_github`). The record holds the
-question, the words, how they came, and the point it answers.
+`andon issue answer N --question "<question>" --decision "<decision>"
+[--point <role>-<n>]` records the person's answer on the issue, from their
+words relayed with `--said -` (only with `person_confirm: agent`) or from
+their comment on a GitHub issue with `--comment <URL>` (only by
+`person_github`). `--decision` is required: one line that says what was
+decided, as behaviour or future state, without naming or quoting the person.
+The record holds the question, the decision, how the answer came, the point
+it answers and a fingerprint (sha256) of the person's words; the words
+themselves are never written to the tracker or the evidence (I-PERSON-06).
 
-Example: `andon issue answer 12 --question "Round per line?" --said -` with
-`per line, like the receipt` on standard input records that answer.
+Example: `andon issue answer 12 --question "Round per line?" --decision "Tax
+is rounded on each line, as on a printed receipt." --said -` with `per line,
+like the receipt` on standard input records the question and the decision,
+and the record does not contain `per line, like the receipt`.
 Proven by: a command test on a local tracker.
 
 ### B-SPECQ-03 The person reads the spec where they approve it
@@ -766,8 +774,9 @@ A person move needs the person to confirm it, the way andon.yaml's
 At the terminal the answer is one word, yes (or y), for every prompt andon
 makes. `--said` in a repo whose setting is not `agent` is refused. Only when
 testing andon itself, an ANDON_ACT_FOR_PERSON reason stands in for the
-person. Relayed words and testing reasons are recorded on the event and shown
-wherever the move is shown. None of these proves who answered: relayed words
+person. Relayed words are recorded on the event as a fingerprint (sha256), and
+the move is shown as relayed by an agent without the words (I-PERSON-06);
+testing reasons are recorded and shown. None of these proves who answered: relayed words
 are a record an agent that lies can forge, and an agent that can click the
 screen can click a dialog. A dialog is a speed bump; the terminal and the
 record are what a person can check.
@@ -835,6 +844,21 @@ whose turn it is next. `/approve` takes the state's one forward move and
 not guess and says which move to make by hand. So the person can approve
 from anywhere and the next agent that runs andon carries on, with nothing
 else watching the issue.
+
+### I-PERSON-06 What andon writes in public describes decisions, not the person
+Issues, records, statuses and the specs andon posts are often public. Nothing
+andon writes there names the person or quotes their words: an answer is
+recorded as its question and decision (B-SPECQ-02), relayed words as a
+fingerprint (I-PERSON-01), and a spec that names `person_github` is refused
+(B-SPECQ-01). The pm's instructions say to write decisions as behaviour,
+decisions still to make and future state, never "<name> said". A comment the
+person writes on the issue themselves is theirs and stays as they wrote it.
+
+Example: after `andon issue move 7 approved --as person --said "yes, ship
+it"`, neither the issue's status nor its record contains `yes, ship it`; the
+status says the move was relayed by an agent.
+Proven by: a status test, a command test of `issue answer`, and a readiness
+test of a spec that names the person.
 
 ### I-PERSON-04 The person can confirm a move in the harness's own prompt
 When `andon guard --json` reads a shell tool call that runs `andon issue
