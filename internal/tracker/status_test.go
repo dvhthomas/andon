@@ -73,10 +73,19 @@ func mustGet(t *testing.T, gh GitHub, id int) Issue {
 }
 
 // spec: I-PERSON-01
-func TestTheStatusShowsWordsRelayedFromThePerson(t *testing.T) {
+// spec: I-PERSON-06
+func TestTheStatusShowsAMoveWasRelayedWithoutQuotingThePerson(t *testing.T) {
 	is := Issue{ID: 7, State: "approved", History: []Event{{From: "spec-review", To: "approved", Actor: "person", Said: "yes, approve it", At: time.Now()}}}
-	if got := Status(is, Default()); !strings.Contains(got, "Relayed by an agent, as the person's words:\n\n```text\nyes, approve it\n```") {
-		t.Fatalf("a relayed approval is not shown as relayed:\n%s", got)
+	got := Status(is, Default())
+	if !strings.Contains(got, "Relayed by an agent from the person's own words.") || strings.Contains(got, "yes, approve it") {
+		t.Fatalf("a relayed approval is not shown as relayed, or quotes the person:\n%s", got)
+	}
+	next, _, err := Move(Issue{ID: 7, State: "spec-review"}, Default(), "approved", "person", Proof{Said: "yes, ship it"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said := next.History[len(next.History)-1].Said; said == "yes, ship it" || !strings.HasPrefix(said, "sha256:") {
+		t.Fatalf("the record keeps the words, not a fingerprint: %q", said)
 	}
 }
 
@@ -94,15 +103,15 @@ func TestHostileWordsStayInertOnGitHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := mustGet(t, gh, 1)
-	if got.State != "approved" || got.Version != 2 || got.History[len(got.History)-1].Said != said {
-		t.Fatalf("the record did not keep the words exactly, or they changed it: %+v", got)
+	if got.State != "approved" || got.Version != 2 || !strings.HasPrefix(got.History[len(got.History)-1].Said, "sha256:") {
+		t.Fatalf("the record did not keep a fingerprint of the words, or they changed it: %+v", got)
 	}
 	if findings := gh.Verify(got); len(findings) > 0 {
 		t.Fatalf("the audit was confused by the words: %v", findings)
 	}
 	body := f.issues[1].body
-	if strings.Count(body, statusMarker) != 2 || !strings.Contains(body, "````text\n"+said+"\n````") {
-		t.Fatalf("the words are not fenced off in the status:\n%s", body)
+	if strings.Count(body, statusMarker) != 1 || strings.Contains(body, "onerror") {
+		t.Fatalf("the words reached the status:\n%s", body)
 	}
 }
 
