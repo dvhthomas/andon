@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -839,12 +841,13 @@ func TestThePersonsWordsRelayedFromChatMakeTheirMove(t *testing.T) {
 		t.Fatalf("the person's relayed words did not make the move: %v", err)
 	}
 	got, _ := s.Get(is.ID)
-	if e := got.History[len(got.History)-1]; got.State != "approved" || e.Said != "yes, approve it" {
-		t.Fatalf("state %s, event %+v", got.State, e)
+	sum := sha256.Sum256([]byte("yes, approve it"))
+	if e := got.History[len(got.History)-1]; got.State != "approved" || e.Said != "sha256:"+hex.EncodeToString(sum[:]) {
+		t.Fatalf("state %s, event %+v: want the words kept as a fingerprint", got.State, e)
 	}
 	out := captureStdout(t, func() error { return run([]string{"issue", "show", n}) })
-	if !strings.Contains(out, `relayed by an agent: "yes, approve it"`) {
-		t.Fatalf("issue show hides that the move was relayed:\n%s", out)
+	if !strings.Contains(out, "[relayed by an agent]") || strings.Contains(out, "yes, approve it") {
+		t.Fatalf("issue show hides that the move was relayed, or quotes the person:\n%s", out)
 	}
 }
 
@@ -965,8 +968,9 @@ func TestFreeTextIsCheckedBeforeAnythingIsRecorded(t *testing.T) {
 		t.Fatalf("piped words: %v", err)
 	}
 	got, _ := s.Get(is.ID)
-	if said := got.History[len(got.History)-1].Said; said != words {
-		t.Fatalf("recorded %q, want %q", said, words)
+	sum := sha256.Sum256([]byte(words))
+	if said := got.History[len(got.History)-1].Said; said != "sha256:"+hex.EncodeToString(sum[:]) {
+		t.Fatalf("recorded %q, want the fingerprint of %q", said, words)
 	}
 	if _, err := os.Stat("pwned"); err == nil {
 		t.Fatal("the piped words were run by a shell")

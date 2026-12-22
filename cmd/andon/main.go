@@ -2112,7 +2112,7 @@ func printIssue(is tracker.Issue, full bool) {
 			line += "  [an agent acted for the person: " + text.OneLine(e.ActedFor) + "]"
 		}
 		if e.Said != "" {
-			line += fmt.Sprintf("  [relayed by an agent: %q]", e.Said)
+			line += "  [relayed by an agent]"
 		}
 		if e.Prompted != "" {
 			line += "  [confirmed " + text.OneLine(e.Prompted) + "]"

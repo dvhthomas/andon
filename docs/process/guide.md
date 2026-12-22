@@ -293,9 +293,10 @@ around a refusal. These are the checks that refuse moves most often:
   rules, or evidence that has gone missing, stops all agent moves until the
   person pulls the issue aside.
 - **Entering spec review:** a spec ID must not already be in use on another
-  open branch, and the spec must have been questioned: the person's
-  recorded answers (`andon issue answer`) quoted in its `## Questions` or
-  `## Clarifications`, an `Example:` and a `Proven by:` line per item, each
+  open branch, and the spec must have been questioned: the decision recorded
+  with each of the person's answers (`andon issue answer --decision`) stated
+  in its `## Questions` or `## Clarifications`, the person never named, an
+  `Example:` and a `Proven by:` line per item, each
   challenger's points answered, and a `## Must not break` list. Any tool may
   do the asking and the challenging; andon checks what they left.
 - **Leaving accepting:** every item is cited by a test the tester wrote, and

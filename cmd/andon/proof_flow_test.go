@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,9 +20,9 @@ const taxItem = "### B-TAX-01 Tax is added to a price\n" +
 
 const taxSpec = "# 1: Tax\n\n## Why\nShops add tax.\n\n" +
 	"## Questions\n\n" +
-	"1. Per line or per total? Answer: \"per line, like the receipt\"\n" +
-	"2. Who reads it? Answer: \"shop owners on phones\"\n" +
-	"3. A negative price? Answer: \"show an error, never a negative tax\"\n\n" +
+	"1. Per line or per total? Decision: Tax is rounded on each line.\n" +
+	"2. Who reads it? Decision: Shop owners, mostly on phones.\n" +
+	"3. A negative price? Decision: A negative price shows an error.\n\n" +
 	"## Behaviours\n\n" + taxItem + "\n" +
 	"## Challenges\n\n- architect-1: one line changes.\n- tester-1: answered in question 3.\n- reviewer-1: nothing else reads it.\n\n" +
 	"## Must not break\n\nnone: this is the first behaviour of the lab\n"
@@ -70,10 +73,10 @@ func tryMove(t *testing.T, s tracker.Backend, args ...string) (string, error) {
 	return out, err
 }
 
-func answer(t *testing.T, s tracker.Backend, id, q, words string, extra ...string) {
+func answer(t *testing.T, s tracker.Backend, id, q, decision, words string, extra ...string) {
 	t.Helper()
 	captureStdout(t, func() error {
-		if err := issueAnswer(s, append([]string{id, "--question", q, "--said", words}, extra...)); err != nil {
+		if err := issueAnswer(s, append([]string{id, "--question", q, "--decision", decision, "--said", words}, extra...)); err != nil {
 			t.Fatalf("answer %q: %v", q, err)
 		}
 		return nil
@@ -97,9 +100,9 @@ func TestASpecIsQuestionedThenEachItemIsProven(t *testing.T) {
 		t.Fatalf("want a refusal naming the missing answers and challenges, got %v", err)
 	}
 
-	answer(t, s, id, "Per line or per total?", "per line, like the receipt")
-	answer(t, s, id, "Who reads it?", "shop owners on phones")
-	answer(t, s, id, "A negative price?", "show an error, never a negative tax", "--point", "tester-1")
+	answer(t, s, id, "Per line or per total?", "Tax is rounded on each line.", "per line, like the receipt")
+	answer(t, s, id, "Who reads it?", "Shop owners, mostly on phones.", "shop owners on phones")
+	answer(t, s, id, "A negative price?", "A negative price shows an error.", "show an error, never a negative tax", "--point", "tester-1")
 	for _, role := range []string{"architect", "tester", "reviewer"} {
 		commitAs(t, role, map[string]string{"specs/001-tax/challenges/" + role + ".md": "- " + role + "-1: a point\n"})
 	}
@@ -178,12 +181,48 @@ func mustRead(t *testing.T, name string) string {
 // spec: B-SPECQ-02
 func TestAnAnswerIsThePersonsWords(t *testing.T) {
 	s, id := proofLab(t)
-	if err := issueAnswer(s, []string{id, "--question", "Who reads it?"}); err == nil {
+	if err := issueAnswer(s, []string{id, "--question", "Who reads it?", "--decision", "Shop owners."}); err == nil {
 		t.Fatal("an answer with no words was recorded")
+	}
+	if err := issueAnswer(s, []string{id, "--question", "Who reads it?", "--said", "shop owners"}); err == nil || !strings.Contains(err.Error(), "--decision") {
+		t.Fatalf("an answer with no decision was recorded: %v", err)
 	}
 	cfg := strings.Replace(mustRead(t, config.FileName), "person_confirm: agent\n", "", 1)
 	commitAs(t, "person", map[string]string{config.FileName: cfg})
-	if err := issueAnswer(s, []string{id, "--question", "Who reads it?", "--said", "shop owners"}); err == nil || !strings.Contains(err.Error(), "person_confirm") {
+	if err := issueAnswer(s, []string{id, "--question", "Who reads it?", "--decision", "Shop owners.", "--said", "shop owners"}); err == nil || !strings.Contains(err.Error(), "person_confirm") {
 		t.Fatalf("relayed words were taken without person_confirm: agent: %v", err)
+	}
+}
+
+// spec: B-SPECQ-02
+// spec: I-PERSON-06
+func TestAnAnswerRecordsTheDecisionNotTheWords(t *testing.T) {
+	s, id := proofLab(t)
+	words := "per line, like the receipt"
+	answer(t, s, id, "Round per line?", "Tax is rounded on each line.", words)
+	n, _ := strconv.Atoi(id)
+	got, err := s.Get(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := answers(got)
+	if len(a) != 1 || a[0].Question != "Round per line?" || a[0].Decision != "Tax is rounded on each line." {
+		t.Fatalf("answers = %+v", a)
+	}
+	rec, _ := json.Marshal(got)
+	if strings.Contains(string(rec), words) {
+		t.Fatalf("the record holds the person's words:\n%s", rec)
+	}
+	sum := sha256.Sum256([]byte(words))
+	if !strings.Contains(string(rec), hex.EncodeToString(sum[:])) {
+		t.Fatalf("the record has no fingerprint of the person's words:\n%s", rec)
+	}
+	e := got.History[len(got.History)-1]
+	ev, err := evStore().Read(e.EvidenceHash, ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(ev), words) || !strings.Contains(string(ev), "Tax is rounded on each line.") {
+		t.Fatalf("the evidence holds the words, or not the decision:\n%s", ev)
 	}
 }

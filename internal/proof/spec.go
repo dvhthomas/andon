@@ -128,8 +128,9 @@ func AskPoints(role, doc string) []string {
 
 // Answer is one answer the person gave, as andon recorded it.
 type Answer struct {
-	Question, Words string
-	Point           string // the challenger point it settles, if any
+	Question string
+	Decision string // what was decided, in neutral words (B-SPECQ-02)
+	Point    string // the challenger point it settles, if any
 }
 
 // SpecInput is what Readiness needs to judge a spec handed over for review.
@@ -140,6 +141,7 @@ type SpecInput struct {
 	Challengers  []string
 	Answers      []Answer // recorded on the issue
 	MinQuestions int
+	Person       string          // andon.yaml's person_github, which the spec must not name
 	Standing     map[string]bool // IDs in the standing spec
 	Cited        map[string]bool // standing IDs a test cites
 }
@@ -192,8 +194,8 @@ func Readiness(in SpecInput) []string {
 	return out
 }
 
-// interview checks the person was asked, and that the spec quotes their own
-// recorded words rather than an answer the agent wrote.
+// interview checks the person was asked, that the spec states each decision
+// recorded with their answers, and that it does not name them (I-PERSON-06).
 func interview(in SpecInput) []string {
 	// spec-kit's /speckit.clarify writes its questions under Clarifications.
 	q, ok := section(in.Doc, "Questions")
@@ -201,7 +203,7 @@ func interview(in SpecInput) []string {
 		q, ok = section(in.Doc, "Clarifications")
 	}
 	if !ok {
-		return []string{"spec: no ## Questions (or ## Clarifications) section: interview the person and quote each answer"}
+		return []string{"spec: no ## Questions (or ## Clarifications) section: interview the person and state each decision"}
 	}
 	var out []string
 	if len(in.Answers) < in.MinQuestions {
@@ -209,9 +211,12 @@ func interview(in SpecInput) []string {
 	}
 	have := strings.ToLower(normal(q))
 	for _, a := range in.Answers {
-		if !strings.Contains(have, strings.ToLower(normal(a.Words))) {
-			out = append(out, fmt.Sprintf("spec: ## Questions does not quote the person's answer to %q (%q)", a.Question, a.Words))
+		if !strings.Contains(have, strings.ToLower(normal(a.Decision))) {
+			out = append(out, fmt.Sprintf("spec: ## Questions does not state the decision recorded for %q (%q)", a.Question, a.Decision))
 		}
+	}
+	if in.Person != "" && regexp.MustCompile(`(?i)(^|[^A-Za-z0-9-])@?`+regexp.QuoteMeta(in.Person)+`($|[^A-Za-z0-9-])`).MatchString(in.Doc) {
+		out = append(out, fmt.Sprintf("spec: names the person (%s); describe the behaviour, the decision or the future state instead", in.Person))
 	}
 	return out
 }

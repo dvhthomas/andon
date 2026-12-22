@@ -77,9 +77,9 @@ Because.
 ## Questions
 
 1. Should tax round per line or per total? Proposed: per line.
-   Answer: "per line, like the receipt"
-2. Who reads it? Answer: "shop owners on phones"
-3. What if the price is negative? Answer: "show an error, never a negative tax"
+   Decision: Tax is rounded on each line, as on a printed receipt.
+2. Who reads it? Decision: Shop owners, mostly on phones.
+3. What if the price is negative? Decision: A negative price shows an error and never a negative tax.
 
 ## Behaviours
 
@@ -108,9 +108,9 @@ func goodInput() SpecInput {
 		},
 		ByOwnRole: map[string]bool{"architect": true, "tester": true, "reviewer": true},
 		Answers: []Answer{
-			{Question: "Round per line?", Words: "per line, like the receipt"},
-			{Question: "Who reads it?", Words: "shop owners on phones"},
-			{Question: "Negative price?", Words: "show an error, never a negative tax", Point: "tester-1"},
+			{Question: "Round per line?", Decision: "Tax is rounded on each line, as on a printed receipt."},
+			{Question: "Who reads it?", Decision: "Shop owners, mostly on phones."},
+			{Question: "Negative price?", Decision: "A negative price shows an error and never a negative tax.", Point: "tester-1"},
 		},
 		MinQuestions: 3,
 		Challengers:  []string{"architect", "tester", "reviewer"},
@@ -127,6 +127,7 @@ func TestAQuestionedSpecIsReady(t *testing.T) {
 }
 
 // spec: B-SPECQ-01
+// spec: I-PERSON-06
 func TestEachMissingPieceIsNamed(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -139,9 +140,13 @@ func TestEachMissingPieceIsNamed(t *testing.T) {
 		{"too few recorded answers", func(in *SpecInput) {
 			in.Answers = in.Answers[:2]
 		}, "2 recorded answers, at least 3 needed"},
-		{"an answer the spec does not quote", func(in *SpecInput) {
-			in.Doc = strings.Replace(in.Doc, "shop owners on phones", "everyone", 1)
-		}, "does not quote the person's answer"},
+		{"a decision the spec does not state", func(in *SpecInput) {
+			in.Doc = strings.Replace(in.Doc, "Shop owners, mostly on phones.", "Everyone.", 1)
+		}, "does not state the decision recorded for"},
+		{"a spec that names the person", func(in *SpecInput) {
+			in.Person = "octo"
+			in.Doc = strings.Replace(in.Doc, "Because.", "Because @Octo asked for it.", 1)
+		}, "names the person (octo)"},
 		{"an answer the agent wrote, not recorded", func(in *SpecInput) {
 			in.Answers = nil
 			in.MinQuestions = 0
@@ -216,12 +221,21 @@ func TestAPointForThePersonPassesOnceTheyAnswerIt(t *testing.T) {
 // spec: B-SPECQ-01
 func TestASpecToolsClarificationsCountAsTheInterview(t *testing.T) {
 	in := goodInput()
-	in.Doc = strings.Replace(in.Doc, "## Questions\n\n1. Should tax round per line or per total? Proposed: per line.\n   Answer: \"per line, like the receipt\"\n2. Who reads it? Answer: \"shop owners on phones\"\n3. What if the price is negative? Answer: \"show an error, never a negative tax\"\n",
-		"## Clarifications\n\n### Session 2026-12-20\n\n- Q: Round per line or per total? → A: per line, like the receipt\n- Q: Who reads it? → A: shop owners on phones\n- Q: Negative price? → A: show an error, never a negative tax\n", 1)
+	in.Doc = strings.Replace(in.Doc, "## Questions\n\n1. Should tax round per line or per total? Proposed: per line.\n   Decision: Tax is rounded on each line, as on a printed receipt.\n2. Who reads it? Decision: Shop owners, mostly on phones.\n3. What if the price is negative? Decision: A negative price shows an error and never a negative tax.\n",
+		"## Clarifications\n\n### Session 2026-12-20\n\n- Q: Round per line or per total? → A: Tax is rounded on each line, as on a printed receipt.\n- Q: Who reads it? → A: Shop owners, mostly on phones.\n- Q: Negative price? → A: A negative price shows an error and never a negative tax.\n", 1)
 	if !strings.Contains(in.Doc, "## Clarifications") {
 		t.Fatal("the fixture did not change")
 	}
 	if p := Readiness(in); len(p) > 0 {
 		t.Fatalf("problems: %v", p)
+	}
+}
+
+// spec: I-PERSON-06
+func TestASpecNotNamingThePersonIsReady(t *testing.T) {
+	in := goodInput()
+	in.Person = "octo"
+	if p := Readiness(in); len(p) > 0 {
+		t.Fatalf("a spec that never names the person was refused: %v", p)
 	}
 }
