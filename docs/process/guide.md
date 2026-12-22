@@ -460,8 +460,12 @@ whose checks are red. What makes andon binding is GitHub itself:
    must pass, and nobody on the bypass list. Agents often act with the
    person's token, so a bypass for admins is a bypass for agents.
 2. `andon pr-check --pr <n> --status` in a workflow triggered by
-   `pull_request_target` and `issue_comment`. It runs `main`'s copy of the
-   workflow, so a pull request cannot edit the check that judges it, and it
+   `workflow_run` (when the repo's pull request CI starts) and
+   `issue_comment`. Both run `main`'s copy of the workflow, so a pull
+   request cannot edit the check that judges it. Do not use
+   `pull_request_target`: since 2026-12-02 GitHub blocks it in public
+   repos unless an Actions event policy allows it, and the run ends in
+   `startup_failure`. The check
    reads only what GitHub records, never the pull request's code. It
    refuses a change to andon's settings, `andon/**`, `.githooks/**`,
    `.github/workflows/**` or `.claude/settings.json` until the person
