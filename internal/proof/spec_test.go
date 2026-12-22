@@ -221,8 +221,8 @@ func TestAPointForThePersonPassesOnceTheyAnswerIt(t *testing.T) {
 // spec: B-SPECQ-01
 func TestASpecToolsClarificationsCountAsTheInterview(t *testing.T) {
 	in := goodInput()
-	in.Doc = strings.Replace(in.Doc, "## Questions\n\n1. Should tax round per line or per total? Proposed: per line.\n   Answer: \"per line, like the receipt\"\n2. Who reads it? Answer: \"shop owners on phones\"\n3. What if the price is negative? Answer: \"show an error, never a negative tax\"\n",
-		"## Clarifications\n\n### Session 2026-12-20\n\n- Q: Round per line or per total? → A: per line, like the receipt\n- Q: Who reads it? → A: shop owners on phones\n- Q: Negative price? → A: show an error, never a negative tax\n", 1)
+	in.Doc = strings.Replace(in.Doc, "## Questions\n\n1. Should tax round per line or per total? Proposed: per line.\n   Decision: Tax is rounded on each line, as on a printed receipt.\n2. Who reads it? Decision: Shop owners, mostly on phones.\n3. What if the price is negative? Decision: A negative price shows an error and never a negative tax.\n",
+		"## Clarifications\n\n### Session 2026-12-20\n\n- Q: Round per line or per total? → A: Tax is rounded on each line, as on a printed receipt.\n- Q: Who reads it? → A: Shop owners, mostly on phones.\n- Q: Negative price? → A: A negative price shows an error and never a negative tax.\n", 1)
 	if !strings.Contains(in.Doc, "## Clarifications") {
 		t.Fatal("the fixture did not change")
 	}
