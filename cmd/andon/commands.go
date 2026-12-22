@@ -156,7 +156,7 @@ func commands() []command {
 		{
 			Name: "roles diff", Group: groupRepo,
 			Summary: "how this repo's role instructions differ from the built-in ones",
-			About: "For each role file built into this version of andon (the shared instructions and the five roles), says whether the repo's copy is the same, missing, or different, and prints the difference (- built-in, + this repo). Roles the repo added are listed too.\n\n" +
+			About: "For each role file built into this version of andon (the shared instructions and the five roles), says whether the repo's copy is the same, missing, or different, and prints the difference (- built-in, + this repo). Roles the repo added are listed too. The built-in files are in roles/ at the top of andon's own repo, github.com/dvhthomas/andon.\n\n" +
 				"It changes nothing. Use it after upgrading andon, to see whether the built-in instructions changed in a way worth copying into your own files.",
 			Examples: []example{{"andon roles diff", "compare andon/roles/*.md with the built-in instructions"}},
 			Run:      cmdRoles,

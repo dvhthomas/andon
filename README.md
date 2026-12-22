@@ -26,4 +26,13 @@ Start here:
 - `docs/setup.md`: install, a new project, an existing project, several repos.
 - `SPEC.md`: what the tool must do; every item is proven by a test.
 
+## Change what a role is told
+
+- The defaults, for every new repo: edit the files in [roles/](roles/), one per
+  role plus `common.md` for all of them. They are built into the binary, so a
+  change ships with the next build.
+- One repo that already uses andon: edit its own copies in andon/roles/. A
+  new andon version never overwrites them; `andon roles diff` shows how they
+  differ from the defaults.
+
 License: MIT.
