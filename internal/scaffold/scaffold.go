@@ -8,9 +8,11 @@ import (
 	"embed"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
+	"github.com/dvhthomas/andon"
 	"github.com/dvhthomas/andon/internal/config"
 )
 
@@ -44,20 +46,25 @@ func Init(dir string, o Options) (written, skipped []string, err error) {
 	}
 	files := map[string][]byte{config.FileName: settings(cfg)}
 
-	err = fs.WalkDir(templates, "templates", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		body, err := templates.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		rel := strings.TrimPrefix(p, "templates/")
-		rel = strings.ReplaceAll(rel, "dot-", ".")
-		files[rel] = []byte(strings.NewReplacer("{{name}}", o.Name, "{{person_rule}}", strings.TrimRight(PersonRule, "\n")).Replace(string(body)))
-		return nil
-	})
-	if err != nil {
+	fill := strings.NewReplacer("{{name}}", o.Name, "{{person_rule}}", strings.TrimRight(PersonRule, "\n"))
+	add := func(from embed.FS, root, to string) error {
+		return fs.WalkDir(from, root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			body, err := from.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			rel := strings.ReplaceAll(strings.TrimPrefix(p, root+"/"), "dot-", ".")
+			files[path.Join(to, rel)] = []byte(fill.Replace(string(body)))
+			return nil
+		})
+	}
+	if err := add(templates, "templates", ""); err != nil {
+		return nil, nil, err
+	}
+	if err := add(andon.Roles, "roles", RolesDir); err != nil {
 		return nil, nil, err
 	}
 

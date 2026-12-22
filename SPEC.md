@@ -447,6 +447,12 @@ is a role like any other. No agent may change `andon.yaml` or
 `andon roles diff` shows, for each built-in role file, how the repo's copy
 differs from the version built into this binary.
 
+### B-ROLES-03 The built-in role instructions are easy to find in andon's source
+Andon's own repo keeps the built-in instructions in one top-level folder,
+`roles/`: one Markdown file per built-in role, and `common.md` for what
+every role shares. The binary embeds those files and `andon init` writes
+them, so there is no second copy. The README links to the folder.
+
 ### B-WORKFLOW-01 The workflow is the repo's, in andon.yaml
 `andon.yaml` holds the workflow: where each type of issue starts, each
 state with the role whose turn it is, and each move with the evidence it

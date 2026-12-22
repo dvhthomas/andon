@@ -7,18 +7,20 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dvhthomas/andon"
 	"github.com/dvhthomas/andon/internal/branch"
 	"github.com/dvhthomas/andon/internal/config"
 	"github.com/dvhthomas/andon/internal/tracker"
 )
 
-// RolesDir is where init writes each role's instructions.
+// RolesDir is where init writes each role's instructions in a repo. Andon's
+// own repo keeps the originals in its top-level roles/.
 const RolesDir = "andon/roles"
 
 // BuiltinRole returns the instructions built into andon for a role,
 // or for "common", the ones every role shares.
 func BuiltinRole(name string) ([]byte, error) {
-	return templates.ReadFile("templates/" + RolesDir + "/" + name + ".md")
+	return andon.Roles.ReadFile("roles/" + name + ".md")
 }
 
 // q quotes a string for YAML. JSON strings are valid YAML, and quoting every

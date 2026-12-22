@@ -24,7 +24,7 @@ other file.
 | File | What it is for |
 |---|---|
 | `andon.yaml` | Settings: the repo's name, the commands that must pass (the "gate"), which files are code and which are tests, the roles, and the workflow. Every key is explained in a comment. |
-| andon/roles/ | Each role's instructions, one Markdown file per role. Edit them to change what a role is told. |
+| andon/roles/ | Each role's instructions, one Markdown file per role. Edit them to change what a role is told. The defaults they start from are in [roles/](../roles/) in andon's own repo. |
 | `AGENTS.md` | The first file every agent reads: where things are and the rules for every change. |
 | `SPEC.md` | What the product must do. Each item gets an ID, and a test proves it. Starts empty. |
 | `docs/knowledge/` | Lessons learned, one per file, in a checked format. |
