@@ -40,15 +40,20 @@ func answers(is tracker.Issue) []itemproof.Answer {
 		if m == nil || e.Actor != "andon" || e.Said == "" {
 			continue
 		}
-		out = append(out, itemproof.Answer{Question: m[2], Words: e.Said, Point: m[1]})
+		decision := e.Decision
+		if decision == "" && !strings.HasPrefix(e.Said, "sha256:") {
+			decision = e.Said // recorded before decisions were: the words stand in
+		}
+		out = append(out, itemproof.Answer{Question: m[2], Decision: decision, Point: m[1]})
 	}
 	return out
 }
 
-type answerOpts struct{ question, point, said, comment string }
+type answerOpts struct{ question, decision, point, said, comment string }
 
 func (o *answerOpts) define(fs *flag.FlagSet) {
 	fs.StringVar(&o.question, "question", "", "Required. The `QUESTION` you asked the person, in one line, worded as you asked it in your conversation.")
+	fs.StringVar(&o.decision, "decision", "", "Required. The `DECISION` the answer makes, in one line: the behaviour, the decision or the future state, in your own neutral words. Never name or quote the person; their words are kept only as a fingerprint.")
 	fs.StringVar(&o.point, "point", "", "The challenger `POINT` this answer settles, e.g. tester-2, when a challenger marked that point (ask) for the person.")
 	fs.StringVar(&o.said, "said", "", "The person's own `WORDS`, exactly as they answered you, or - to read them from standard input. Only with person_confirm: agent. Never answer for them.")
 	fs.StringVar(&o.comment, "comment", "", "The person's `COMMENT` on this GitHub issue that answers the question, as its ID or URL. Only by andon.yaml's person_github.")
@@ -62,7 +67,7 @@ type answerReader interface {
 // (B-SPECQ-02).
 func issueAnswer(s tracker.Backend, args []string) error {
 	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
-		return callErr("issue answer", "usage: andon issue answer N --question TEXT (--said WORDS | --comment COMMENT): the number comes first")
+		return callErr("issue answer", "usage: andon issue answer N --question TEXT --decision TEXT (--said WORDS | --comment COMMENT): the number comes first")
 	}
 	id, err := issueNumber(args[0])
 	if err != nil {
@@ -78,6 +83,9 @@ func issueAnswer(s tracker.Backend, args []string) error {
 	}
 	if o.question, err = text.Clean("--question", o.question, text.MaxTitle, true); err != nil {
 		return callErr("issue answer", "--question is required: %v", err)
+	}
+	if o.decision, err = text.Clean("--decision", o.decision, text.MaxWords, true); err != nil {
+		return callErr("issue answer", "--decision is required, one line saying what was decided: %v", err)
 	}
 	if (o.said == "") == (o.comment == "") {
 		return callErr("issue answer", "give one of --said (the person's words, relayed) and --comment (their comment on the issue)")
@@ -124,7 +132,8 @@ func issueAnswer(s tracker.Backend, args []string) error {
 		}
 		words, via = body, a.Record()
 	}
-	rec, _ := json.MarshalIndent(map[string]string{"question": o.question, "point": o.point, "words": words, "via": via}, "", "  ")
+	said := text.Fingerprint(words)
+	rec, _ := json.MarshalIndent(map[string]string{"question": o.question, "decision": o.decision, "point": o.point, "words": said, "via": via}, "", "  ")
 	sum, err := evStore().PutBytes(rec, ".json")
 	if err != nil {
 		return err
@@ -133,7 +142,7 @@ func issueAnswer(s tracker.Backend, args []string) error {
 	if o.point != "" {
 		note = "answer to " + o.point + ": " + o.question
 	}
-	ev := tracker.Event{Actor: "andon", Evidence: "answer.json", EvidenceHash: sum, Note: note, Said: words, At: time.Now().UTC()}
+	ev := tracker.Event{Actor: "andon", Evidence: "answer.json", EvidenceHash: sum, Note: note, Said: said, Decision: o.decision, At: time.Now().UTC()}
 	if via != "relayed by an agent" {
 		ev.Approved = via
 	}
@@ -184,7 +193,7 @@ func questioned(cfg config.Config, is tracker.Issue, p tracker.Proof) error {
 	}
 	in := itemproof.SpecInput{
 		Doc: string(doc), Challenges: map[string]string{}, ByOwnRole: map[string]bool{},
-		Challengers: cfg.ChallengerRoles(), Answers: answers(is), MinQuestions: cfg.Questions(),
+		Challengers: cfg.ChallengerRoles(), Answers: answers(is), MinQuestions: cfg.Questions(), Person: cfg.PersonGitHub,
 		Standing: map[string]bool{}, Cited: map[string]bool{},
 	}
 	for _, role := range in.Challengers {

@@ -22,16 +22,20 @@ Move to `specifying`, then:
    inputs and the exact results that mean it works (these become the
    examples); the edges (empty, wrong, huge, repeated, offline, phone and
    desktop); the exact wording of any error; what must not change. Record
-   each answer, in their words, as they give it:
-   `andon issue answer <N> --question "<question>" --said -` (their words on
-   standard input), or `--comment <URL>` when they answer on the issue.
+   each answer as they give it, with the decision it makes:
+   `andon issue answer <N> --question "<question>" --decision "<decision>"
+   --said -` (their words on standard input, kept only as a fingerprint), or
+   `--comment <URL>` when they answer on the issue. Write the decision in your
+   own neutral words, as behaviour, a decision still to make or the future
+   state. Issues and specs are often public: never name the person or quote
+   them, here or anywhere else you write.
    Never answer for them. andon.yaml's `min_questions` (3 by default) is the
    least; ask until nothing important is left to guess.
 2. **Write** `specs/<NNN>-<slug>/spec.md` (NNN is the issue number,
    zero-padded) with these sections:
    - `## Why`.
    - `## Questions` (or a spec tool's `## Clarifications`): each question,
-     and the person's answer quoted exactly as recorded.
+     and the decision exactly as you recorded it.
    - `## Behaviours`: each item `### B-<AREA>-<NN> <title>` (or `I-` for an
      invariant), with a line `Example:` giving the exact input and the exact
      result or error, and a line `Proven by:` naming the evidence that will

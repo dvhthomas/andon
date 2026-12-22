@@ -5,6 +5,8 @@
 package text
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"strings"
@@ -102,4 +104,15 @@ func OneLine(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// Fingerprint stands in for a person's words in a record that may be public:
+// whoever has the words can check them against it, and nobody can read them
+// from it (I-PERSON-06). Text that is already a fingerprint is kept as is.
+func Fingerprint(words string) string {
+	if strings.HasPrefix(words, "sha256:") {
+		return words
+	}
+	sum := sha256.Sum256([]byte(words))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }

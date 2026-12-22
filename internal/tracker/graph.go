@@ -9,6 +9,7 @@ package tracker
 
 import (
 	"fmt"
+	"github.com/dvhthomas/andon/internal/text"
 	"slices"
 	"strings"
 	"time"
@@ -41,7 +42,8 @@ type Event struct {
 	EvidenceHash    string `json:",omitempty"` // sha256; the file is in the evidence store under this name
 	Note            string `json:",omitempty"`
 	ActedFor        string `json:",omitempty"` // set when an agent made a person move; the stated reason
-	Said            string `json:",omitempty"` // a person move relayed by an agent: the person's own words
+	Said            string `json:",omitempty"` // a person move relayed by an agent: a fingerprint of the person's words (older records: the words)
+	Decision        string `json:",omitempty"` // an answer's decision, in neutral words (B-SPECQ-02)
 	Approved        string `json:",omitempty"` // a person move confirmed by their comment on GitHub: Approval.Record
 	Prompted        string `json:",omitempty"` // a person move confirmed in the harness's permission prompt: how
 	At              time.Time
@@ -206,7 +208,7 @@ func Pass(is Issue, w Workflow, actor, tree string, failures int, counted bool, 
 }
 
 func record(is Issue, to, actor string, p Proof, note string, now time.Time) Issue {
-	is.History = append(is.History, Event{From: is.State, To: to, Actor: actor, Evidence: p.Ref, EvidenceHash: p.Hash, Note: note, ActedFor: p.ActedFor, Said: p.Said, Approved: p.Approved, Prompted: p.Prompted, At: now})
+	is.History = append(is.History, Event{From: is.State, To: to, Actor: actor, Evidence: p.Ref, EvidenceHash: p.Hash, Note: note, ActedFor: p.ActedFor, Said: fingerprint(p.Said), Approved: p.Approved, Prompted: p.Prompted, At: now})
 	is.State = to
 	return is
 }
@@ -313,4 +315,12 @@ func Overlaps(self Issue, mine []string, others []Issue, theirs map[int][]string
 		}
 	}
 	return blocking, warnings
+}
+
+// fingerprint keeps relayed words off the record (I-PERSON-06).
+func fingerprint(said string) string {
+	if said == "" {
+		return ""
+	}
+	return text.Fingerprint(said)
 }

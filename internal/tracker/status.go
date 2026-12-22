@@ -37,7 +37,7 @@ func StatusFor(is Issue, w Workflow, approver string) string {
 		e := is.History[n-1]
 		fmt.Fprintf(&b, "\nLast move: %s → %s by %s, %s.\n", e.From, e.To, e.Actor, e.At.UTC().Format("2006-01-02 15:04 UTC"))
 		if e.Said != "" {
-			fmt.Fprintf(&b, "\nRelayed by an agent, as the person's words:\n\n%s\n", text.Fence(e.Said))
+			b.WriteString("\nRelayed by an agent from the person's own words.\n")
 		}
 		if e.Prompted != "" {
 			fmt.Fprintf(&b, "\nConfirmed %s\n", e.Prompted)
