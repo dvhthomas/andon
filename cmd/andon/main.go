@@ -1625,11 +1625,13 @@ func moveStep(s tracker.Backend, id int, to, as string, p tracker.Proof, w track
 	cur, _ := gitOut(".", "rev-parse", "--abbrev-ref", "HEAD")
 	var note string
 	is, err := s.Update(id, func(is tracker.Issue) (tracker.Issue, error) {
-		if redEvent != nil {
-			is.History = append(is.History, *redEvent)
-		}
+		// In the order they ran: the audit refuses a record whose times run
+		// backwards, and nobody could move the issue again.
 		if proofEvent != nil {
 			is.History = append(is.History, *proofEvent)
+		}
+		if redEvent != nil {
+			is.History = append(is.History, *redEvent)
 		}
 		next, n, err := tracker.Move(is, w, to, as, p, time.Now().UTC())
 		note = n
