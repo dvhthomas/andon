@@ -167,6 +167,11 @@ func TestASpecIsQuestionedThenEachItemIsProven(t *testing.T) {
 	if a := answers(got); len(a) != 3 || a[2].Point != "tester-1" {
 		t.Errorf("answers = %+v", a)
 	}
+	// A move that ran the proof and the red check records them in the order
+	// they ran, so the record holds up and the issue can still be closed.
+	if probs := tracker.Audit(got, tracker.Default()); len(probs) > 0 {
+		t.Errorf("the record does not hold up: %v", probs)
+	}
 }
 
 func mustRead(t *testing.T, name string) string {
